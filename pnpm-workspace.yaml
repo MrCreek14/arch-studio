@@ -1,0 +1,6 @@
+allowBuilds:
+  electron: true
+  better-sqlite3: true
+  electron-winstaller: false
+  ffmpeg-static: true
+  '@ibm/plex-sans-sc': false

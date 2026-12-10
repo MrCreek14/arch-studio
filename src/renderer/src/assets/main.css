@@ -1,0 +1,389 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --workspace: #f8fafc;
+  --panel: #ffffff;
+  --line: #e2e8f0;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --grid-dot: #cbd5e1;
+  --font-sans:
+    'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono:
+    'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    'PingFang SC', 'Microsoft YaHei UI', monospace;
+}
+
+html[data-font='modern'] {
+  --font-sans:
+    'Inter Variable', 'MiSans VF', 'Segoe UI Variable', 'Segoe UI', -apple-system, 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono:
+    'JetBrains Mono Variable', 'MiSans VF', 'Cascadia Mono', Consolas, 'PingFang SC',
+    'Microsoft YaHei UI', monospace;
+}
+
+html[data-font='plex'] {
+  --font-sans:
+    'IBM Plex Sans', 'IBM Plex Sans SC', 'Segoe UI Variable', 'Segoe UI', -apple-system,
+    'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono:
+    'IBM Plex Mono', 'IBM Plex Sans SC', 'Cascadia Mono', Consolas, 'PingFang SC',
+    'Microsoft YaHei UI', monospace;
+}
+
+html[data-font='editorial'] {
+  --font-sans:
+    'Inter Variable', 'MiSans VF', 'Segoe UI Variable', 'Segoe UI', -apple-system, 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --font-display:
+    'Noto Serif SC', 'Inter Variable', 'MiSans VF', Georgia, 'Songti SC', 'SimSun', serif;
+  --font-mono:
+    'JetBrains Mono Variable', 'MiSans VF', 'Cascadia Mono', Consolas, 'PingFang SC',
+    'Microsoft YaHei UI', monospace;
+}
+
+html[data-font='system'] {
+  --font-sans:
+    'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono:
+    'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    'PingFang SC', 'Microsoft YaHei UI', monospace;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --workspace: #0f172a;
+  --panel: #162033;
+  --line: #27354d;
+  --ink: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #60a5fa;
+  --accent-soft: #1e3a5f;
+  --grid-dot: #334155;
+}
+
+body {
+  background-color: var(--workspace);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+button:focus,
+button:focus-visible,
+input:focus,
+input:focus-visible,
+select:focus,
+select:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+[role='combobox']:focus,
+[role='combobox']:focus-visible,
+[role='listbox']:focus,
+[role='listbox']:focus-visible,
+[role='option']:focus,
+[role='option']:focus-visible {
+  outline: none;
+}
+
+.canvas {
+  background-color: var(--workspace);
+}
+
+.react-flow__controls {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+#arch-canvas-viewport .react-flow__controls {
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--workspace);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-color-hover: var(--ink);
+  --xy-controls-button-border-color: var(--line);
+}
+
+.react-flow__controls-button {
+  background: var(--panel);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--workspace);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__edge .react-flow__edgeupdater {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+.arch-edge-flow {
+  stroke-dasharray: 7 5;
+  animation: arch-flow 0.7s linear infinite;
+}
+
+@keyframes arch-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.arch-node-flash {
+  animation: arch-flash 0.65s ease-in-out 2;
+}
+
+@keyframes arch-flash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.3);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .inspector {
+    animation: reveal 150ms ease-out;
+  }
+
+  @keyframes reveal {
+    from {
+      transform: translateX(16px);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+}
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.gallery-blueprint-bg {
+  background-color: var(--workspace);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+/* M5 开屏动画：方案 A 3.0s 等轴测三层棱片 · 叠层升维 */
+@keyframes stratum-grid-lifecycle {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  68% {
+    opacity: 1;
+  }
+  86%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes stratum-base-stroke {
+  0%,
+  18% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  38%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes stratum-base-fill {
+  0%,
+  33% {
+    fill-opacity: 0;
+  }
+  43%,
+  100% {
+    fill-opacity: 1;
+  }
+}
+
+@keyframes stratum-mid-rise {
+  0%,
+  41% {
+    opacity: 0;
+    transform: translateY(13px);
+  }
+  45% {
+    opacity: 1;
+  }
+  65%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes stratum-top-rise {
+  0%,
+  43% {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+  47% {
+    opacity: 1;
+  }
+  69%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes stratum-axis-draw {
+  0%,
+  68% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  70% {
+    opacity: 1;
+  }
+  84%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes stratum-anchor-pop {
+  0%,
+  74% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  83% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  88%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes stratum-wordmark-in {
+  0%,
+  69% {
+    opacity: 0;
+    letter-spacing: 0.28em;
+    transform: translateY(4px);
+  }
+  85%,
+  100% {
+    opacity: 1;
+    letter-spacing: 0.14em;
+    transform: translateY(0);
+  }
+}
+
+@keyframes stratum-subtitle-in {
+  0%,
+  74% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  88%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stratum-splash-grid {
+  animation: stratum-grid-lifecycle 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-base {
+  stroke-dasharray: 100;
+  animation:
+    stratum-base-stroke 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards,
+    stratum-base-fill 3000ms ease-out forwards;
+}
+
+.stratum-splash-mid {
+  animation: stratum-mid-rise 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-top {
+  animation: stratum-top-rise 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-axis {
+  stroke-dasharray: 100;
+  animation: stratum-axis-draw 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-anchor {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: stratum-anchor-pop 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-wordmark {
+  animation: stratum-wordmark-in 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stratum-splash-subtitle {
+  animation: stratum-subtitle-in 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

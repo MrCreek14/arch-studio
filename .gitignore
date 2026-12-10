@@ -1,0 +1,35 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.log*
+
+# Documentation and local design files
+doc/
+docs/
+design/
+designs/
+*.md
+*.markdown
+*.doc
+*.docx
+*.rtf
+*.pdf
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.drawio
+*.fig
+*.sketch
+*.psd
+*.xd
+/.cursorrules
+/ArchStudio.html
+/stratum-feature-review.html
+/架构工坊.html
+
+# Demo materials
+/demo-kit/
+/demo-kit.zip
