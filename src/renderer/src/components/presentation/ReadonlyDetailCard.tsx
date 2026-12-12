@@ -31,9 +31,14 @@ export function ReadonlyDetailCard({
   onDrillDown,
   onSelectAsset
 }: ReadonlyDetailCardProps): React.JSX.Element | null {
-  const [techExpanded, setTechExpanded] = useState(false)
+  const [techExpandedFor, setTechExpandedFor] = useState<string | null>(null)
   const asset = selectedAssetId ? project.assets[selectedAssetId] : undefined
   const relation = selectedRelationId ? project.relations[selectedRelationId] : undefined
+  const hasExecutiveData = Boolean(
+    project.executiveOverview || asset?.businessRole || asset?.resiliencePromise
+  )
+  const detailKey = hasExecutiveData ? (relation?.id ?? asset?.id ?? null) : 'legacy'
+  const techExpanded = detailKey === techExpandedFor
 
   const highlightSet = useMemo(
     () => new Set((highlightPropertyKeys ?? []).map((k) => k.trim()).filter(Boolean)),
@@ -54,7 +59,7 @@ export function ReadonlyDetailCard({
     return (
       <aside
         aria-label="连线详情"
-        className={`inspector pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-line bg-panel/95 shadow-xl backdrop-blur-md ${className ?? 'max-h-[calc(100%-8rem)] w-80'}`}
+        className={`presentation-card inspector pointer-events-auto flex flex-col shadow-xl ${className ?? 'max-h-[calc(100%-8rem)] w-80'}`}
       >
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <div className="flex items-center gap-2">
@@ -137,7 +142,7 @@ export function ReadonlyDetailCard({
             <button
               type="button"
               className="inline-flex items-center gap-1 text-[11px] font-medium text-muted hover:text-ink"
-              onClick={() => setTechExpanded((v) => !v)}
+              onClick={() => setTechExpandedFor(techExpanded ? null : detailKey)}
             >
               {techExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {techExpanded
@@ -160,7 +165,7 @@ export function ReadonlyDetailCard({
   return (
     <aside
       aria-label="资源详情"
-      className={`inspector pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-line bg-panel/95 shadow-xl backdrop-blur-md ${className ?? 'max-h-[calc(100%-8rem)] w-80'}`}
+      className={`presentation-card inspector pointer-events-auto flex flex-col shadow-xl ${className ?? 'max-h-[calc(100%-8rem)] w-80'}`}
     >
       <header className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
@@ -168,7 +173,9 @@ export function ReadonlyDetailCard({
             <span className="grid size-6 shrink-0 place-items-center rounded-md bg-workspace text-muted">
               <LayerIcon size={14} aria-hidden="true" />
             </span>
-            <h3 className="truncate text-sm font-semibold text-ink">{asset.name}</h3>
+            <h3 className="truncate text-sm font-semibold text-ink">
+              {(executiveMode && asset.businessRole) || asset.name}
+            </h3>
           </div>
           <div className="mt-1.5 flex items-center gap-1.5">
             <span className={`size-1.5 rounded-full ${layerMeta.dotClass}`} />
@@ -214,6 +221,12 @@ export function ReadonlyDetailCard({
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-xs">
+        {executiveMode && asset.resiliencePromise && (
+          <p className="rounded-lg border border-line bg-workspace/70 px-3 py-2 text-sm text-ink">
+            {asset.resiliencePromise}
+          </p>
+        )}
+
         {(asset.businessSummary || executiveMode) && (
           <section className="space-y-1 rounded-lg border border-accent/25 bg-accent-soft/45 px-3 py-2">
             <div className="text-[11px] font-medium text-accent">业务价值定位</div>
@@ -278,7 +291,8 @@ export function ReadonlyDetailCard({
           <button
             type="button"
             className="inline-flex items-center gap-1 text-[11px] font-medium text-muted hover:text-ink"
-            onClick={() => setTechExpanded((v) => !v)}
+            aria-expanded={techExpanded}
+            onClick={() => setTechExpandedFor(techExpanded ? null : detailKey)}
           >
             {techExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             {techExpanded ? '收起底层技术参数' : `展开底层技术参数 (${asset.properties.length})`}

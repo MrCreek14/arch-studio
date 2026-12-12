@@ -399,18 +399,22 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSplashDone: (splashDone) => set({ splashDone }),
   openTemplateManager: () => set({ templateManagerOpen: true }),
   closeTemplateManager: () => set({ templateManagerOpen: false }),
-  enterPresentation: (mode, returnView) =>
+  enterPresentation: (mode, returnView) => {
+    void window.archAPI.window.setFullScreen(true)
     set((state) => ({
       isPresenting: true,
       presentationReturnView: returnView ?? state.currentView,
       renderMode: mode ?? (state.renderMode === '2d' ? '3d-layered' : state.renderMode)
-    })),
-  exitPresentation: () =>
+    }))
+  },
+  exitPresentation: () => {
+    void window.archAPI.window.setFullScreen(false)
     set((state) => ({
       isPresenting: false,
       activeBookmarkId: null,
       currentView: state.presentationReturnView
-    })),
+    }))
+  },
   setRenderMode: (renderMode) => set({ renderMode }),
   setActiveBookmarkId: (activeBookmarkId) => set({ activeBookmarkId }),
   setActiveScriptId: (activeScriptId) => set({ activeScriptId }),

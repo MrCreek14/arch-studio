@@ -2,6 +2,40 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .presentation-pill {
+    @apply rounded-full border border-line text-xs shadow-md backdrop-blur-md;
+    background-color: color-mix(in srgb, var(--panel) 80%, transparent);
+  }
+
+  .presentation-pill-button {
+    @apply inline-flex h-8 items-center gap-1.5 px-3 font-medium;
+  }
+
+  .presentation-segment {
+    @apply rounded-full px-3 py-1 font-medium text-muted transition-colors hover:text-ink;
+  }
+
+  .presentation-segment[aria-pressed='true'] {
+    @apply bg-accent text-white;
+  }
+
+  .presentation-card {
+    @apply overflow-hidden rounded-xl border border-line backdrop-blur-md;
+  }
+
+  .presentation-action {
+    @apply inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-panel px-2.5
+      text-[11px] font-medium text-ink hover:border-accent hover:text-accent;
+  }
+
+  .presentation-action[aria-pressed='true'],
+  .presentation-action[aria-selected='true'],
+  .presentation-action[aria-expanded='true'] {
+    @apply border-accent bg-accent-soft text-accent;
+  }
+}
+
 :root {
   color-scheme: light;
   --workspace: #f8fafc;

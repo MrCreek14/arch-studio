@@ -6,6 +6,7 @@ import { NarrationSubtitle } from './ScriptPlayerBar'
 interface PresentationDockProps {
   panel?: ReactNode
   controls?: ReactNode
+  auxiliaryControls?: ReactNode
   panelAtBottom?: boolean
   collapsed?: boolean
   progress?: string
@@ -15,28 +16,30 @@ interface PresentationDockProps {
 export function PresentationDock({
   panel,
   controls,
+  auxiliaryControls,
   panelAtBottom = false,
   collapsed = false,
   progress,
   onExpand
 }: PresentationDockProps): React.JSX.Element | null {
-  if (!panel && !controls) return null
+  if (!panel && !controls && !auxiliaryControls) return null
 
   return (
     <div
       data-presentation-dock
-      className="pointer-events-none absolute bottom-4 right-4 top-16 z-20 flex w-[min(360px,42vw)] flex-col gap-2.5"
+      className="pointer-events-none absolute bottom-0 right-0 top-12 z-20 flex w-[calc(min(360px,42vw)+2rem)] flex-col gap-2.5 overflow-y-auto p-4"
     >
       <div
-        className={`flex min-h-0 flex-1 flex-col ${panelAtBottom ? 'justify-end' : 'justify-start'}`}
+        className={`flex flex-1 flex-col ${panel ? 'min-h-48' : 'min-h-0'} ${panelAtBottom ? 'justify-end' : 'justify-start'}`}
       >
         {panel}
       </div>
+      {auxiliaryControls}
       {controls &&
         (collapsed ? (
           <button
             type="button"
-            className="pointer-events-auto ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-panel/95 px-3.5 text-xs font-medium text-ink shadow-lg backdrop-blur-md hover:border-accent hover:text-accent"
+            className="presentation-pill presentation-pill-button pointer-events-auto ml-auto shrink-0 text-ink hover:border-accent hover:text-accent"
             onClick={onExpand}
           >
             <Clapperboard size={13} className="text-accent" aria-hidden="true" />
@@ -54,6 +57,28 @@ export function PresentationDock({
             {controls}
           </div>
         ))}
+    </div>
+  )
+}
+
+export function PresentationLeftRail({
+  detail,
+  result,
+  footer
+}: {
+  detail?: ReactNode
+  result?: ReactNode
+  footer: ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="pointer-events-none absolute bottom-4 left-4 top-16 z-20 flex w-[min(360px,calc(50%-1.5rem))] flex-col gap-2.5 max-md:top-24 max-[480px]:top-36">
+      {detail && (
+        <div className="flex min-h-0 flex-col max-xl:pt-20 max-md:pt-28">
+          {detail}
+        </div>
+      )}
+      <div className="mt-auto flex min-h-0 max-h-[60%] flex-col">{result}</div>
+      <div className="flex shrink-0 flex-col items-start gap-2">{footer}</div>
     </div>
   )
 }

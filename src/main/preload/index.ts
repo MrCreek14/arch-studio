@@ -50,6 +50,7 @@ const archAPI: ArchAPI = {
   window: {
     minimize: invoke('window:minimize'),
     toggleMaximize: invoke('window:toggleMaximize'),
+    setFullScreen: invoke('window:setFullScreen'),
     close: invoke('window:close'),
     confirmClose: invoke('window:confirmClose'),
     getState: invoke('window:getState'),

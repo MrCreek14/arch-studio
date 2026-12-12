@@ -113,6 +113,8 @@ function AIArchGeneratorModalContent({
         assets: result.assets,
         relations: result.relations,
         annotations: result.annotations,
+        executiveOverview: result.executiveOverview,
+        drills: result.drills,
         mode: insertMode
       })
       await runAutoLayoutAndFit()

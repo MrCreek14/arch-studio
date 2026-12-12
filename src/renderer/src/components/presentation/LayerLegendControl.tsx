@@ -54,9 +54,9 @@ export function LayerLegendControl({
   }
 
   return (
-    <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+    <div className="pointer-events-auto flex max-w-full flex-col items-start gap-1.5">
       {expanded && (
-        <div className="w-56 rounded-xl border border-line bg-panel/94 p-2.5 text-xs shadow-xl backdrop-blur-md">
+        <div className="max-h-[25vh] w-56 max-w-full overflow-y-auto presentation-card p-2.5 text-xs shadow-xl">
           <div className="mb-2 flex items-center justify-between px-1">
             <span className="font-semibold text-ink">架构层级过滤</span>
             {isFiltered && (
@@ -108,10 +108,10 @@ export function LayerLegendControl({
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors ${
+        className={`presentation-pill presentation-pill-button transition-colors ${
           isFiltered
             ? 'border-accent/50 bg-accent-soft text-accent'
-            : 'border-line bg-panel/90 text-ink hover:border-accent hover:text-accent'
+            : 'text-ink hover:border-accent hover:text-accent'
         }`}
       >
         <Layers size={13} aria-hidden="true" />

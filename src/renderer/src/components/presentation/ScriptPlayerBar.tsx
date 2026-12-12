@@ -18,10 +18,12 @@ import { useState } from 'react'
 import type {
   DirectorStep,
   PresentationRenderMode,
-  PresentationScript
+  PresentationScript,
+  ResilienceDrill
 } from '../../../../shared/schema'
 import { canOrbitDirectorStep } from '../../utils/directorStep'
 import { Select } from '../ui/Select'
+import { VARIANT_LABELS } from './useResiliencePresentation'
 
 const MODE_BADGE: Record<PresentationRenderMode, string> = {
   '2d': '2D',
@@ -59,6 +61,7 @@ export function NarrationSubtitle({
 export interface StepEditorPanelProps {
   script: PresentationScript
   step: DirectorStep
+  drills?: ResilienceDrill[]
   className?: string
   onClose: () => void
   onUpdateStep: (scriptId: string, stepId: string, patch: Partial<Omit<DirectorStep, 'id'>>) => void
@@ -69,6 +72,7 @@ export interface StepEditorPanelProps {
 export function StepEditorPanel({
   script,
   step,
+  drills,
   className,
   onClose,
   onUpdateStep,
@@ -79,7 +83,7 @@ export function StepEditorPanel({
     <div
       role="dialog"
       aria-label={`编辑第 ${step.order} 幕步骤`}
-      className={`pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-line bg-panel/95 text-xs shadow-2xl backdrop-blur-md ${className ?? 'w-[min(92vw,520px)]'}`}
+      className={`presentation-card pointer-events-auto flex flex-col text-xs shadow-lg ${className ?? 'w-[min(92vw,520px)]'}`}
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
         <span className="font-semibold text-ink">编辑第 {step.order} 幕步骤</span>
@@ -189,6 +193,52 @@ export function StepEditorPanel({
             </div>
           )}
 
+          {canOrbitDirectorStep(step) && (
+            <details className="space-y-2 rounded-md border border-line bg-workspace/70 p-2">
+              <summary className="cursor-pointer text-muted">情景演练配置</summary>
+              <Select
+                value={step.architectureVariant ?? ''}
+                ariaLabel="架构版本"
+                className="w-full"
+                options={[
+                  { value: '', label: '沿用当前版本' },
+                  { value: 'basic', label: VARIANT_LABELS.basic },
+                  { value: 'ha', label: VARIANT_LABELS.ha }
+                ]}
+                onChange={(value) =>
+                  onUpdateStep(script.id, step.id, {
+                    architectureVariant: (value || undefined) as DirectorStep['architectureVariant']
+                  })
+                }
+              />
+              <Select
+                value={step.drillId ?? ''}
+                ariaLabel="情景演练"
+                className="w-full"
+                options={[
+                  { value: '', label: '无演练' },
+                  ...(drills ?? []).map((item) => ({ value: item.id, label: item.name }))
+                ]}
+                onChange={(value) =>
+                  onUpdateStep(script.id, step.id, { drillId: value || undefined })
+                }
+              />
+              {step.drillId && (
+                <label className="flex items-center gap-1.5 text-muted">
+                  <input
+                    type="checkbox"
+                    checked={step.autoCompareResult ?? false}
+                    className="accent-accent"
+                    onChange={(event) =>
+                      onUpdateStep(script.id, step.id, { autoCompareResult: event.target.checked })
+                    }
+                  />
+                  自动展开两版风险对比
+                </label>
+              )}
+            </details>
+          )}
+
           <div className="flex items-center gap-1.5">
             {onCaptureCurrentCamera && (
               <button
@@ -227,7 +277,7 @@ export function StepEditorPanel({
                   slideSubtitle: e.target.value
                 })
               }
-              placeholder="例如：面向客户与评审团队的整体架构升级规划"
+              placeholder="例如：整体架构升级计划与实施重点"
               className="h-7 rounded border border-line bg-panel px-2 text-xs"
             />
           </label>
@@ -468,7 +518,7 @@ export function ScriptPlayerBar({
                     {editable && onCreateManualScript && (
                       <button
                         type="button"
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-panel px-2.5 text-[11px] font-medium text-ink hover:border-accent hover:text-accent"
+                        className="presentation-action"
                         onClick={onCreateManualScript}
                       >
                         <FilePlus2 size={11} aria-hidden="true" />

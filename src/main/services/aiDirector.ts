@@ -16,6 +16,14 @@ import {
   resolveChatCompletionsUrl
 } from './aiConfigStore'
 
+import {
+  assetPresentationFields,
+  relationPresentationFields,
+  resilienceFields,
+  RESILIENCE_PROMPT,
+  resolveAIResilience
+} from './aiResilience'
+
 const activeControllers = new Map<string, AbortController>()
 
 const CameraIntentSchema = z.enum([
@@ -31,6 +39,9 @@ const RenderModeSchema = z.enum(['2d', '3d-layered', '3d-sandbox'])
 const LayerSchema = z.enum(['physical', 'network', 'middleware', 'application', 'code', 'custom'])
 
 const RawStepSchema = z.object({
+  drillId: z.string().trim().optional(),
+  architectureVariant: z.enum(['basic', 'ha']).optional(),
+  autoCompareResult: z.boolean().optional(),
   title: z.string().trim().min(1).max(60),
   canvasId: z.string().trim().optional().default(''),
   renderMode: RenderModeSchema.optional().default('3d-layered'),
@@ -45,6 +56,9 @@ const RawStepSchema = z.object({
 })
 
 const RawScriptSchema = z.object({
+  ...resilienceFields,
+  assetUpdates: z.array(z.object({ id: z.string(), ...assetPresentationFields })).optional(),
+  relationUpdates: z.array(z.object({ id: z.string(), ...relationPresentationFields })).optional(),
   name: z.string().trim().min(1).max(80).optional().default('AI 架构演播剧本'),
   steps: z.array(RawStepSchema).min(1).max(16)
 })
@@ -57,7 +71,7 @@ function sendStreamChunk(window: BrowserWindow, event: AIStreamChunkEvent): void
 
 function buildSystemPrompt(digestText: string): string {
   return [
-    '你是一位资深的企业级全栈架构演示导演与架构师，负责为技术负责人、客户高层或评审团队编排清晰、有节奏、具沉浸感的 3D 架构演示剧本。',
+    '你是一位资深的企业级全栈架构演示导演与架构师，负责按演示目标编排清晰、有节奏、具沉浸感的 3D 架构演示剧本。',
     '',
     '下面是一份已经过本地安全脱敏且压缩后的架构工程拓扑摘要（JSON）：',
     '```json',
@@ -71,6 +85,9 @@ function buildSystemPrompt(digestText: string): string {
     '4. 仅当某个资产确实包含 childCanvasId 时，才可切换到该子画布做内部代码/组件拆解。',
     '5. narration 用作屏幕底部大字幕兼讲稿，要求口语化、专业克制、重点突出（每步 25~70 个中文字符），每步 durationSec 建议 5~9 秒。',
     '6. 只输出一个合法 JSON 对象，不要包含任何多余解释文字。',
+    '7. 当需求包含业务稳定性汇报或容灾演练时，按下述规范添加可选字段。节点字段放在 assetUpdates 数组、连线字段放在 relationUpdates 数组，每项用摘要中的真实 id。',
+    RESILIENCE_PROMPT,
+    '关键 3D steps 关联可选 drillId（引用新生成的 drills.id 或摘要中的既有演练 id），并可设置 architectureVariant: basic | ha 和 autoCompareResult: true。演练步骤应选能展示相应冲击与兜底节点的画布。',
     '',
     '【JSON 输出结构】',
     '{',
@@ -176,7 +193,10 @@ function sanitizeSteps(
       focusedRelationId,
       traceHighlightAssetId,
       highlightPropertyKeys: highlightPropertyKeys?.length ? highlightPropertyKeys : undefined,
-      narration: raw.narration
+      narration: raw.narration,
+      architectureVariant: renderMode === '2d' ? undefined : raw.architectureVariant,
+      drillId: renderMode === '2d' ? undefined : raw.drillId,
+      autoCompareResult: renderMode === '2d' ? undefined : raw.autoCompareResult
     }
   })
 }
@@ -342,10 +362,24 @@ export async function generateDirectorScript(
       throw new Error('AI 返回的剧本结构校验未通过，请重试')
     }
 
+    const data = validated.data
+    const assetIds = new Map(Object.keys(req.project.assets).map((id) => [id, id]))
+    const relationIds = new Map(Object.keys(req.project.relations).map((id) => [id, id]))
+    const { executiveOverview, drills, drillIds } = resolveAIResilience(data, assetIds, relationIds)
+    for (const drill of req.project.drills ?? []) {
+      if (!drillIds.has(drill.id)) drillIds.set(drill.id, drill.id)
+    }
     return {
-      name: validated.data.name,
+      name: data.name,
+      executiveOverview,
+      drills,
+      assetUpdates: data.assetUpdates?.filter((item) => assetIds.has(item.id)),
+      relationUpdates: data.relationUpdates?.filter((item) => relationIds.has(item.id)),
       promptSummary: promptText,
-      steps: sanitizeSteps(req.project, validated.data.steps)
+      steps: sanitizeSteps(req.project, data.steps).map((step) => ({
+        ...step,
+        drillId: step.drillId ? drillIds.get(step.drillId) : undefined
+      }))
     }
   } catch (error) {
     if (controller.signal.aborted) {

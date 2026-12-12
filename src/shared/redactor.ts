@@ -1,4 +1,4 @@
-import type { AIProviderConfig, ArchProjectFile, DynamicProperty } from './schema'
+import type { AIProviderConfig, ArchProjectFile, DrillOutcome, DynamicProperty } from './schema'
 
 export const DEFAULT_REDACTION_KEYWORDS = [
   '密码',
@@ -166,6 +166,10 @@ export function buildRedactedArchitectureDigest(
       name: redactInlineText(asset.name, ctx),
       layer: asset.layer
     }
+    if (asset.businessRole) entry.businessRole = redactInlineText(asset.businessRole, ctx)
+    if (asset.resiliencePromise)
+      entry.resiliencePromise = redactInlineText(asset.resiliencePromise, ctx)
+    if (asset.tier) entry.tier = asset.tier
     if (asset.summary.trim()) {
       entry.summary = redactInlineText(asset.summary.trim(), ctx)
     }
@@ -193,6 +197,8 @@ export function buildRedactedArchitectureDigest(
       category: rel.category,
       direction: rel.direction
     }
+    if (rel.flowKind) entry.flowKind = rel.flowKind
+    if (rel.tier) entry.tier = rel.tier
     if (rel.shortLabel.trim()) {
       entry.shortLabel = redactInlineText(rel.shortLabel.trim(), ctx)
     }
@@ -212,6 +218,18 @@ export function buildRedactedArchitectureDigest(
   }
   if (project.description?.trim()) {
     digestObj.description = redactInlineText(project.description.trim(), ctx)
+  }
+
+  if (project.drills?.length) {
+    digestObj.drills = project.drills.map((drill) => ({
+      id: drill.id,
+      name: redactInlineText(drill.name, ctx),
+      kind: drill.kind,
+      targetAssetIds: drill.targetAssetIds,
+      failoverAssetIds: drill.failoverAssetIds,
+      brokenRelationIds: drill.brokenRelationIds,
+      rerouteRelationIds: drill.rerouteRelationIds
+    }))
   }
 
   const digestText = JSON.stringify(digestObj, null, 2)
@@ -263,6 +281,8 @@ export function sanitizeProjectForDelivery(project: ArchProjectFile): ArchProjec
       businessSummary: asset.businessSummary
         ? redactInlineText(asset.businessSummary, ctx)
         : undefined,
+      businessRole: asset.businessRole && redactInlineText(asset.businessRole, ctx),
+      resiliencePromise: asset.resiliencePromise && redactInlineText(asset.resiliencePromise, ctx),
       properties: cleanProps,
       visibleKeys: asset.visibleKeys.filter((k) => allowedKeys.has(k))
     }
@@ -278,8 +298,30 @@ export function sanitizeProjectForDelivery(project: ArchProjectFile): ArchProjec
     }
   }
 
+  const overview = project.executiveOverview
+  const redactOutcome = (outcome: DrillOutcome): DrillOutcome => ({
+    rtoLabel: redactInlineText(outcome.rtoLabel, ctx),
+    businessImpact: redactInlineText(outcome.businessImpact, ctx),
+    dataLoss: redactInlineText(outcome.dataLoss, ctx),
+    summary: redactInlineText(outcome.summary, ctx)
+  })
+
   return {
     ...project,
+    executiveOverview: overview && {
+      headline: overview.headline && redactInlineText(overview.headline, ctx),
+      slaMetrics: overview.slaMetrics.map((metric) => ({
+        ...metric,
+        label: redactInlineText(metric.label, ctx),
+        value: redactInlineText(metric.value, ctx)
+      }))
+    },
+    drills: project.drills?.map((drill) => ({
+      ...drill,
+      name: redactInlineText(drill.name, ctx),
+      basicOutcome: redactOutcome(drill.basicOutcome),
+      haOutcome: redactOutcome(drill.haOutcome)
+    })),
     assets: nextAssets,
     relations: nextRelations
   }

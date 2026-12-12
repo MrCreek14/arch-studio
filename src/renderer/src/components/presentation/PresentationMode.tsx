@@ -1,13 +1,16 @@
 import { toCanvas } from 'html-to-image'
 import {
+  Briefcase,
   ChevronRight,
   Eye,
   GitBranch,
   LogOut,
+  Moon,
   PencilLine,
   RefreshCw,
   RotateCcw,
   Square,
+  Sun,
   Video,
   X
 } from 'lucide-react'
@@ -16,10 +19,13 @@ import type {
   ArchLayer,
   CameraBookmark,
   DirectorStep,
+  ResilienceDrill,
   PresentationRenderMode,
   PresentationScript
 } from '../../../../shared/schema'
+import { findResilienceCanvas } from '../../../../shared/resilience'
 import { ArchScene3D } from '../../scene3d/ArchScene3D'
+import { resolveMetricCamera } from '../../scene3d/cameraMath'
 import type { CameraRigHandle } from '../../scene3d/CameraRig'
 import { useProjectStore } from '../../store/projectStore'
 import { useUiStore } from '../../store/uiStore'
@@ -34,9 +40,12 @@ import {
 } from '../../utils/videoRecorder'
 import { AIDirectorPanel } from './AIDirectorPanel'
 import { LayerLegendControl } from './LayerLegendControl'
-import { PresentationDock, PresentationNarration } from './PresentationDock'
+import { PresentationDock, PresentationLeftRail, PresentationNarration } from './PresentationDock'
 import { ReadonlyCanvas2D, type ReadonlyCanvas2DHandle } from './ReadonlyCanvas2D'
+import { ResilienceEditor } from './ResilienceEditor'
 import { ReadonlyDetailCard } from './ReadonlyDetailCard'
+import { DrillResult, ExecutiveStatus, ResilienceDock } from './ResiliencePresentation'
+import { directorStepDelay, useResiliencePresentation } from './useResiliencePresentation'
 import { ScriptPlayerBar, StepEditorPanel } from './ScriptPlayerBar'
 import { SlideOverlayCard } from './SlideOverlayCard'
 import { VideoExportConfigFields } from './VideoExportConfigFields'
@@ -53,6 +62,7 @@ interface PendingCameraApply {
   focusedAssetId?: string
   camera3d?: CameraBookmark['camera3d']
   durationMs: number
+  onComplete?: () => void
 }
 
 interface RecordingProgressState {
@@ -62,7 +72,11 @@ interface RecordingProgressState {
 }
 
 type ActiveToolPanel =
-  { type: 'ai' } | { type: 'video' } | { type: 'edit-step'; stepId: string } | null
+  | { type: 'ai' }
+  | { type: 'video' }
+  | { type: 'edit-step'; stepId: string }
+  | { type: 'resilience' }
+  | null
 
 function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
@@ -95,6 +109,7 @@ export function PresentationMode(): React.JSX.Element {
   const selectedRelationId = useUiStore((state) => state.selectedRelationId)
   const traceAnchorAssetId = useUiStore((state) => state.traceAnchorAssetId)
   const theme = useUiStore((state) => state.theme)
+  const toggleTheme = useUiStore((state) => state.toggleTheme)
   const fontRevision = useUiStore((state) => state.fontRevision)
   const pendingVideoExport = useUiStore((state) => state.pendingVideoExport)
 
@@ -115,12 +130,20 @@ export function PresentationMode(): React.JSX.Element {
   const [presentMode, setPresentMode] = useState<'rehearse' | 'clean'>(() =>
     presentationReturnView === 'gallery' && project.scripts.length > 0 ? 'clean' : 'rehearse'
   )
-  const [waitingOrbit, setWaitingOrbit] = useState(false)
+  const [orbitOverride, setOrbitOverride] = useState<boolean | null>(null)
   const [visibleLayers, setVisibleLayers] = useState<ArchLayer[] | null>(null)
   const [activeToolPanel, setActiveToolPanel] = useState<ActiveToolPanel>(null)
   const [dockCollapsed, setDockCollapsed] = useState(false)
   const [activeStepIndex, setActiveStepIndex] = useState(0)
   const [isPlayingScript, setIsPlayingScript] = useState(false)
+  const resilience = useResiliencePresentation()
+  const { applyStep: applyResilienceStep, clear: clearDrill, changeVariant } = resilience
+  const [executiveMode, setExecutiveMode] = useState(false)
+  const hasExecutiveData = Boolean(
+    project.executiveOverview ||
+    project.drills?.length ||
+    Object.values(project.assets).some((asset) => asset.businessRole || asset.resiliencePromise)
+  )
   const [hasStartedScript, setHasStartedScript] = useState(false)
   const [videoOptions, setVideoOptions] = useState<VideoRecordOptions>({
     resolution: '1080p',
@@ -191,7 +214,11 @@ export function PresentationMode(): React.JSX.Element {
   ])
 
   const applyDirectorStep = useCallback(
-    (step: DirectorStep, durationMs = 820) => {
+    (step: DirectorStep, durationMs = 820, withResilience = true) => {
+      const onComplete = withResilience
+        ? applyResilienceStep(step, useProjectStore.getState().project.drills)
+        : undefined
+      pendingCameraRef.current = null
       const targetCanvasId = project.canvases[step.canvasId] ? step.canvasId : project.rootCanvasId
       const canvasChanged = targetCanvasId !== useProjectStore.getState().activeCanvasId
       const modeChanged = step.renderMode !== useUiStore.getState().renderMode
@@ -206,7 +233,8 @@ export function PresentationMode(): React.JSX.Element {
           viewport2d: step.viewport2d,
           focusedAssetId: step.focusedAssetId,
           camera3d: step.camera3d,
-          durationMs
+          durationMs,
+          onComplete
         }
         if (modeChanged) setRenderMode(step.renderMode)
       } else if (step.renderMode === '2d') {
@@ -218,7 +246,9 @@ export function PresentationMode(): React.JSX.Element {
           canvas2dRef.current?.fitView()
         }
       } else if (step.camera3d) {
-        cameraRigRef.current?.flyTo(step.camera3d, durationMs)
+        cameraRigRef.current?.flyTo(step.camera3d, durationMs, onComplete)
+      } else {
+        onComplete?.()
       }
 
       if (step.focusedAssetId && project.assets[step.focusedAssetId]) {
@@ -239,6 +269,7 @@ export function PresentationMode(): React.JSX.Element {
       }
     },
     [
+      applyResilienceStep,
       clearSelection,
       clearTrace,
       jumpToCanvasPath,
@@ -265,18 +296,21 @@ export function PresentationMode(): React.JSX.Element {
           canvas2dRef.current?.fitView()
         }
       } else if (pending.camera3d) {
-        cameraRigRef.current?.flyTo(pending.camera3d, pending.durationMs)
+        cameraRigRef.current?.flyTo(pending.camera3d, pending.durationMs, pending.onComplete)
+      } else {
+        pending.onComplete?.()
       }
     }, 90)
     return () => window.clearTimeout(timer)
   }, [renderMode, activeCanvasId])
 
   const selectScriptStep = useCallback(
-    (index: number) => {
+    (index: number, preserveOrbitOverride = false) => {
       if (!activeScript || activeScript.steps.length === 0) return
       const safeIndex =
         ((index % activeScript.steps.length) + activeScript.steps.length) %
         activeScript.steps.length
+      if (!preserveOrbitOverride) setOrbitOverride(null)
       setHasStartedScript(true)
       setActiveStepIndex(safeIndex)
       applyDirectorStep(activeScript.steps[safeIndex])
@@ -305,9 +339,9 @@ export function PresentationMode(): React.JSX.Element {
           showToast('剧本自动演播已完成')
           return
         }
-        selectScriptStep(clampedStepIndex + 1)
+        selectScriptStep(clampedStepIndex + 1, true)
       },
-      Math.max(2, step.durationSec) * 1000
+      directorStepDelay(project, step)
     )
 
     return () => window.clearTimeout(timer)
@@ -315,6 +349,7 @@ export function PresentationMode(): React.JSX.Element {
     activeScript,
     clampedStepIndex,
     isPlayingScript,
+    project,
     recordingProgress,
     selectScriptStep,
     showToast
@@ -331,10 +366,19 @@ export function PresentationMode(): React.JSX.Element {
       setIsPlayingScript(false)
       return
     }
+    setOrbitOverride(null)
     setHasStartedScript(true)
     applyDirectorStep(currentStep)
     setIsPlayingScript(true)
   }, [applyDirectorStep, currentStep, isPlayingScript])
+
+  const togglePresentMode = useCallback(() => {
+    if (presentMode === 'rehearse') {
+      setActiveToolPanel(null)
+      setOrbitOverride(null)
+    }
+    setPresentMode(presentMode === 'clean' ? 'rehearse' : 'clean')
+  }, [presentMode])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -354,6 +398,7 @@ export function PresentationMode(): React.JSX.Element {
       ) {
         return
       }
+      if (target instanceof HTMLButtonElement && event.key === ' ') return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
         if (activeScript && activeScript.steps.length > 0) {
@@ -368,13 +413,7 @@ export function PresentationMode(): React.JSX.Element {
         }
       } else if (event.key.toLowerCase() === 'h') {
         event.preventDefault()
-        setPresentMode((prev) => {
-          const next = prev === 'clean' ? 'rehearse' : 'clean'
-          if (next === 'clean') {
-            setActiveToolPanel(null)
-          }
-          return next
-        })
+        togglePresentMode()
       } else if (event.key === ' ') {
         if (currentStep) {
           event.preventDefault()
@@ -405,6 +444,7 @@ export function PresentationMode(): React.JSX.Element {
     isPlayingScript,
     recordingProgress,
     selectScriptStep,
+    togglePresentMode,
     toggleScriptPlayback
   ])
 
@@ -434,12 +474,15 @@ export function PresentationMode(): React.JSX.Element {
       setActiveToolPanel(null)
       setActiveScriptId(script.id)
       setIsPlayingScript(false)
+      setOrbitOverride(null)
       setHasStartedScript(true)
       recordingCancelRef.current = false
 
       const firstStep = script.steps[0]
       setActiveStepIndex(0)
-      applyDirectorStep(firstStep, 450)
+      clearDrill()
+      changeVariant('ha')
+      applyDirectorStep(firstStep, 450, false)
       setRecordingProgress({
         phase: 'recording',
         stepIndex: 0,
@@ -469,7 +512,7 @@ export function PresentationMode(): React.JSX.Element {
           })
           if (i > 0) {
             setActiveStepIndex(i)
-            applyDirectorStep(step, 820)
+            applyDirectorStep(step, 820, false)
           }
 
           if (step.renderMode === '2d') {
@@ -547,7 +590,15 @@ export function PresentationMode(): React.JSX.Element {
         showToast(err instanceof Error ? err.message : '录制或转码视频失败')
       }
     },
-    [applyDirectorStep, project.name, recordingProgress, setActiveScriptId, showToast]
+    [
+      applyDirectorStep,
+      changeVariant,
+      clearDrill,
+      project.name,
+      recordingProgress,
+      setActiveScriptId,
+      showToast
+    ]
   )
 
   // 从导出中心发起的视频录制任务自动衔接
@@ -663,7 +714,19 @@ export function PresentationMode(): React.JSX.Element {
     const childId = project.assets[assetId]?.childCanvasId
     if (!childId || !project.canvases[childId]) return
     pauseIfPlaying()
+    clearDrill()
     enterSubCanvas(childId)
+  }
+
+  const playManualDrill = (drill: ResilienceDrill): void => {
+    pauseIfPlaying()
+    setOrbitOverride(null)
+    setActiveToolPanel(null)
+    pendingCameraRef.current = null
+    const canvasId = findResilienceCanvas(project, activeCanvasId, drill.targetAssetIds)
+    if (canvasId !== activeCanvasId) jumpToCanvasPath(findCanvasPath(project, canvasId))
+    if (renderMode === '2d') setRenderMode('3d-layered')
+    resilience.play(drill)
   }
 
   const handleResetView = (): void => {
@@ -678,9 +741,9 @@ export function PresentationMode(): React.JSX.Element {
   const traceName = traceAnchorAssetId ? project.assets[traceAnchorAssetId]?.name : undefined
   const isRecording = recordingProgress !== null
   const isWaiting = presentMode === 'rehearse' && !hasStartedScript && !isRecording
-  const autoRotate = isWaiting
-    ? waitingOrbit
-    : canOrbitDirectorStep(currentStep) && currentStep?.autoRotate === true
+  const stepOrbit = !isWaiting && canOrbitDirectorStep(currentStep) && currentStep?.autoRotate === true
+  const autoRotate = orbitOverride ?? stepOrbit
+  const resilienceEditorOpen = activeToolPanel?.type === 'resilience'
   const directorOpen = activeToolPanel?.type === 'ai'
   const videoConfigOpen = activeToolPanel?.type === 'video'
   const editingStepId = activeToolPanel?.type === 'edit-step' ? activeToolPanel.stepId : null
@@ -693,7 +756,8 @@ export function PresentationMode(): React.JSX.Element {
     !isRecording &&
     presentMode === 'rehearse' &&
     !dockCollapsed &&
-    (directorOpen ||
+    (resilienceEditorOpen ||
+      directorOpen ||
       (videoConfigOpen && Boolean(activeScript)) ||
       (Boolean(editingStep) && Boolean(activeScript)))
   const hasDetailCard = Boolean(
@@ -746,6 +810,11 @@ export function PresentationMode(): React.JSX.Element {
               selectedAssetId={selectedAssetId}
               selectedRelationId={selectedRelationId}
               traceHighlight={traceHighlight}
+              executiveMode={executiveMode && hasExecutiveData && !isRecording}
+              architectureVariant={resilience.variant}
+              restoredAt={resilience.restoredAt}
+              drillRun={resilience.run}
+              metricAssetIds={resilience.focusedIds}
               visibleLayers={visibleLayers}
               theme={theme}
               fontRevision={fontRevision}
@@ -800,7 +869,7 @@ export function PresentationMode(): React.JSX.Element {
         {!isRecording && (
           <SlideOverlayCard
             project={project}
-            step={currentStep}
+            step={resilience.run ? null : currentStep}
             stepIndex={clampedStepIndex}
             totalSteps={activeScript?.steps.length ?? 0}
           />
@@ -808,10 +877,10 @@ export function PresentationMode(): React.JSX.Element {
 
         {/* 顶部悬浮极简半透明控制胶囊 */}
         {!isRecording && (
-          <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex items-center justify-between gap-3">
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-20 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
             <nav
               aria-label="演示面包屑"
-              className="pointer-events-auto flex max-w-[36vw] items-center gap-1 overflow-hidden rounded-full border border-line bg-panel/90 px-3.5 py-1.5 text-xs shadow-md backdrop-blur-md"
+              className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 justify-self-start overflow-hidden presentation-pill px-3.5 py-1.5"
             >
               <span className="truncate font-semibold text-ink">{project.name}</span>
               {breadcrumbs.map((crumb, idx) => {
@@ -827,6 +896,7 @@ export function PresentationMode(): React.JSX.Element {
                         className="truncate rounded px-1 py-0.5 text-muted hover:text-ink"
                         onClick={() => {
                           pauseIfPlaying()
+                          clearDrill()
                           navigateBreadcrumb(idx)
                         }}
                       >
@@ -838,64 +908,67 @@ export function PresentationMode(): React.JSX.Element {
               })}
             </nav>
 
-            <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-line bg-panel/90 p-1 text-xs shadow-md backdrop-blur-md">
+            <div
+              role="group"
+              aria-label="视图模式"
+              className="pointer-events-auto flex items-center gap-1 whitespace-nowrap presentation-pill p-1"
+            >
               {MODE_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => {
                     pauseIfPlaying()
+                    clearDrill()
                     setRenderMode(opt.id)
                   }}
-                  className={`rounded-full px-3 py-1 font-medium transition-colors ${
-                    renderMode === opt.id
-                      ? 'bg-accent text-white shadow-2xs'
-                      : 'text-muted hover:text-ink'
-                  }`}
+                  aria-pressed={renderMode === opt.id}
+                  className="presentation-segment"
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-1.5">
-              {renderMode !== '2d' && isWaiting && (
+            <div className="pointer-events-auto flex min-w-0 items-center justify-end gap-1.5">
+              {renderMode !== '2d' && hasExecutiveData && (
                 <button
                   type="button"
-                  title="3D 候场匀速环绕展示"
-                  aria-pressed={waitingOrbit}
-                  onClick={() => setWaitingOrbit((v) => !v)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors ${
-                    waitingOrbit
-                      ? 'border-accent bg-accent text-white'
-                      : 'border-line bg-panel/90 text-ink hover:border-accent hover:text-accent'
-                  }`}
+                  aria-pressed={executiveMode}
+                  className={`presentation-pill presentation-pill-button ${executiveMode ? 'border-accent bg-accent text-white' : 'text-ink hover:border-accent hover:text-accent'}`}
+                  onClick={() => setExecutiveMode(!executiveMode)}
                 >
-                  <RefreshCw
-                    size={13}
-                    className={waitingOrbit ? 'animate-spin' : ''}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden md:inline">候场环绕</span>
+                  <Briefcase size={13} aria-hidden="true" /> 业务视角
                 </button>
               )}
+              <button
+                type="button"
+                title="开启或停止 3D 环绕"
+                aria-label="候场环绕"
+                aria-pressed={autoRotate}
+                onClick={() => setOrbitOverride(!autoRotate)}
+                className={`presentation-pill presentation-pill-button transition-colors ${
+                  autoRotate
+                    ? 'border-accent bg-accent text-white'
+                    : 'text-ink hover:border-accent hover:text-accent'
+                }`}
+              >
+                <RefreshCw
+                  size={13}
+                  className={renderMode !== '2d' && autoRotate ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                <span className="hidden md:inline">候场环绕</span>
+              </button>
 
               <button
                 type="button"
                 title="切换导演排练态 / 纯净放映态 (快捷键 H)"
-                onClick={() => {
-                  setPresentMode((prev) => {
-                    const next = prev === 'clean' ? 'rehearse' : 'clean'
-                    if (next === 'clean') {
-                      setActiveToolPanel(null)
-                    }
-                    return next
-                  })
-                }}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors ${
+                onClick={togglePresentMode}
+                className={`presentation-pill presentation-pill-button transition-colors ${
                   presentMode === 'clean'
                     ? 'border-accent/40 bg-accent-soft text-accent'
-                    : 'border-line bg-panel/90 text-ink hover:border-accent hover:text-accent'
+                    : 'text-ink hover:border-accent hover:text-accent'
                 }`}
               >
                 {presentMode === 'clean' ? (
@@ -908,7 +981,7 @@ export function PresentationMode(): React.JSX.Element {
 
               <button
                 type="button"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 text-xs font-medium text-ink shadow-md backdrop-blur-md hover:border-accent hover:text-accent"
+                className="presentation-pill presentation-pill-button text-ink hover:border-accent hover:text-accent"
                 onClick={handleResetView}
               >
                 <RotateCcw size={13} aria-hidden="true" />
@@ -916,7 +989,20 @@ export function PresentationMode(): React.JSX.Element {
               </button>
               <button
                 type="button"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 text-xs font-medium text-ink shadow-md backdrop-blur-md hover:border-rose-400 hover:text-rose-600"
+                title={theme === 'light' ? '切换深色外观' : '切换浅色外观'}
+                aria-label="切换外观"
+                className="presentation-pill grid size-8 shrink-0 place-items-center text-ink hover:border-accent hover:text-accent"
+                onClick={toggleTheme}
+              >
+                {theme === 'light' ? (
+                  <Moon size={13} aria-hidden="true" />
+                ) : (
+                  <Sun size={13} aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                className="presentation-pill presentation-pill-button text-ink hover:border-rose-400 hover:text-rose-600"
                 onClick={() => {
                   setIsPlayingScript(false)
                   exitPresentation()
@@ -926,47 +1012,129 @@ export function PresentationMode(): React.JSX.Element {
                 退出演播
               </button>
             </div>
-          </div>
-        )}
-
-        {traceName && !isRecording && (
-          <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-panel/95 px-3.5 py-1 text-xs shadow-md">
-              <GitBranch size={13} className="text-accent" aria-hidden="true" />
-              <span>
-                正在溯源：<strong className="font-medium">{traceName}</strong>
-              </span>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded-full bg-workspace px-2 py-0.5 text-[11px] text-muted hover:text-ink"
-                onClick={clearTrace}
-              >
-                <X size={11} aria-hidden="true" />
-                退出 Esc
-              </button>
+            <div className="col-span-full flex min-w-0 flex-col items-center gap-2 empty:hidden">
+              {traceName && (
+                <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-accent/40 bg-panel/95 px-3.5 py-1 text-xs shadow-md">
+                  <GitBranch size={13} className="text-accent" aria-hidden="true" />
+                  <span>
+                    正在溯源：<strong className="font-medium">{traceName}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-full bg-workspace px-2 py-0.5 text-[11px] text-muted hover:text-ink"
+                    onClick={clearTrace}
+                  >
+                    <X size={11} aria-hidden="true" />
+                    退出 Esc
+                  </button>
+                </div>
+              )}
+              {renderMode !== '2d' && (
+                <ExecutiveStatus
+                  project={project}
+                  state={resilience}
+                  theme={theme}
+                  onFocus={(ids) => {
+                    const canvasId = findResilienceCanvas(project, activeCanvasId, ids)
+                    const camera = resolveMetricCamera(project, canvasId, renderMode, ids)
+                    if (!camera) return
+                    pauseIfPlaying()
+                    resilience.setFocusedIds(ids)
+                    if (canvasId === activeCanvasId) cameraRigRef.current?.flyTo(camera)
+                    else {
+                      pendingCameraRef.current = { renderMode, camera3d: camera, durationMs: 680 }
+                      jumpToCanvasPath(findCanvasPath(project, canvasId))
+                    }
+                  }}
+                />
+              )}
             </div>
           </div>
         )}
 
-        {!isRecording && (
-          <div className="pointer-events-none absolute bottom-4 left-4 z-20">
-            <LayerLegendControl
-              project={project}
-              canvasId={activeCanvasId}
-              visibleLayers={visibleLayers}
-              onChangeVisibleLayers={setVisibleLayers}
-            />
-          </div>
-        )}
-
         <PresentationNarration
-          step={currentStep}
+          step={
+            resilience.run && currentStep?.drillId !== resilience.run.drill.id ? null : currentStep
+          }
           stepIndex={clampedStepIndex}
           totalSteps={activeScript?.steps.length ?? 0}
           dockOpen={rightDockVisible}
         />
 
+        {!isRecording && (
+          <PresentationLeftRail
+            detail={
+              hasDetailCard &&
+              resilience.run?.phase !== 'result' && (
+                <ReadonlyDetailCard
+                  project={project}
+                  selectedAssetId={selectedAssetId}
+                  selectedRelationId={selectedRelationId}
+                  traceAnchorAssetId={traceAnchorAssetId}
+                  highlightPropertyKeys={currentStep?.highlightPropertyKeys}
+                  executiveMode={executiveMode && renderMode !== '2d'}
+                  className="max-h-full w-full"
+                  onClose={() => {
+                    pauseIfPlaying()
+                    clearSelection()
+                  }}
+                  onToggleTrace={(assetId) => {
+                    pauseIfPlaying()
+                    toggleTrace(assetId)
+                  }}
+                  onDrillDown={handleDrillDown}
+                  onSelectAsset={(assetId) => {
+                    pauseIfPlaying()
+                    selectAssetOnly(assetId)
+                  }}
+                />
+              )
+            }
+            result={
+              renderMode !== '2d' && resilience.run?.phase === 'result' && (
+                <DrillResult
+                  key={resilience.run.startedAt}
+                  variant={resilience.variant}
+                  run={resilience.run}
+                  onCompare={(compare) => {
+                    pauseIfPlaying()
+                    resilience.setCompare(compare)
+                  }}
+                />
+              )
+            }
+            footer={
+              <LayerLegendControl
+                project={project}
+                canvasId={activeCanvasId}
+                visibleLayers={visibleLayers}
+                onChangeVisibleLayers={setVisibleLayers}
+              />
+            }
+          />
+        )}
+
         <PresentationDock
+          auxiliaryControls={
+            !isRecording && (
+              <ResilienceDock
+                project={project}
+                state={resilience}
+                pause={pauseIfPlaying}
+                onPlay={playManualDrill}
+                showDrills={renderMode !== '2d'}
+                editorOpen={resilienceEditorOpen}
+                onConfigure={
+                  presentMode === 'rehearse' && !dockCollapsed
+                    ? () => {
+                        pauseIfPlaying()
+                        setActiveToolPanel(resilienceEditorOpen ? null : { type: 'resilience' })
+                      }
+                    : undefined
+                }
+              />
+            )
+          }
           panelAtBottom={showToolPanel}
           collapsed={dockCollapsed}
           progress={
@@ -978,6 +1146,13 @@ export function PresentationMode(): React.JSX.Element {
           panel={
             showToolPanel ? (
               <>
+                {resilienceEditorOpen && (
+                  <ResilienceEditor
+                    project={project}
+                    onClose={() => setActiveToolPanel(null)}
+                    onPreview={playManualDrill}
+                  />
+                )}
                 {directorOpen && (
                   <AIDirectorPanel
                     open={directorOpen}
@@ -1062,6 +1237,7 @@ export function PresentationMode(): React.JSX.Element {
                   <StepEditorPanel
                     script={activeScript}
                     step={editingStep}
+                    drills={project.drills}
                     className="max-h-full w-full"
                     onClose={() => setActiveToolPanel(null)}
                     onUpdateStep={updateDirectorStep}
@@ -1085,31 +1261,7 @@ export function PresentationMode(): React.JSX.Element {
                   />
                 )}
               </>
-            ) : (
-              hasDetailCard && (
-                <ReadonlyDetailCard
-                  project={project}
-                  selectedAssetId={selectedAssetId}
-                  selectedRelationId={selectedRelationId}
-                  traceAnchorAssetId={traceAnchorAssetId}
-                  highlightPropertyKeys={currentStep?.highlightPropertyKeys}
-                  className="max-h-full w-full"
-                  onClose={() => {
-                    pauseIfPlaying()
-                    clearSelection()
-                  }}
-                  onToggleTrace={(assetId) => {
-                    pauseIfPlaying()
-                    toggleTrace(assetId)
-                  }}
-                  onDrillDown={handleDrillDown}
-                  onSelectAsset={(assetId) => {
-                    pauseIfPlaying()
-                    selectAssetOnly(assetId)
-                  }}
-                />
-              )
-            )
+            ) : undefined
           }
           controls={
             showScriptDock && (
@@ -1132,6 +1284,8 @@ export function PresentationMode(): React.JSX.Element {
                 }}
                 onSelectScript={(id) => {
                   setIsPlayingScript(false)
+                  clearDrill()
+                  changeVariant('ha')
                   setActiveScriptId(id)
                   setActiveStepIndex(0)
                   setHasStartedScript(false)

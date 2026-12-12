@@ -1,10 +1,13 @@
 import { nanoid } from 'nanoid'
+import { resolveMetricCamera } from '../scene3d/cameraMath'
 import {
   CURRENT_SCHEMA_VERSION,
   type ArchLayer,
   type ArchProjectFile,
   type AssetEntity,
   type CanvasAnnotation,
+  type DirectorStep,
+  type ResilienceDrill,
   type Model3DPreset,
   type RelationCategory,
   type RelationEntity,
@@ -35,6 +38,8 @@ interface BlueprintAssetDef {
   visibleKeys: string[]
   tagLabel?: string
   tagColor?: string
+  tier?: AssetEntity['tier']
+  deployedOn?: string
 }
 
 interface BlueprintRelDef {
@@ -44,6 +49,8 @@ interface BlueprintRelDef {
   shortLabel: string
   direction?: 'unidirectional' | 'bidirectional'
   businessSummary?: string
+  flowKind?: RelationEntity['flowKind']
+  tier?: RelationEntity['tier']
 }
 
 function assembleBlueprint(params: {
@@ -53,6 +60,7 @@ function assembleBlueprint(params: {
   relations: BlueprintRelDef[]
   annotations?: Array<Omit<CanvasAnnotation, 'id'>>
   scriptTitle: string
+  ecommerceDrills?: boolean
 }): ArchProjectFile {
   const now = new Date().toISOString()
   const rootCanvasId = nanoid()
@@ -77,6 +85,7 @@ function assembleBlueprint(params: {
       model3dPreset: def.model3dPreset,
       tagLabel: def.tagLabel,
       tagColor: def.tagColor,
+      tier: def.tier,
       createdAt: now,
       updatedAt: now
     }
@@ -85,6 +94,11 @@ function assembleBlueprint(params: {
       assetId,
       position: { x: def.x, y: def.y }
     })
+  }
+
+  for (const def of params.assets) {
+    const id = keyToAssetId.get(def.key)
+    if (id && def.deployedOn) assets[id].deployedOnAssetId = keyToAssetId.get(def.deployedOn)
   }
 
   const relations: Record<string, RelationEntity> = {}
@@ -103,6 +117,8 @@ function assembleBlueprint(params: {
       category: relDef.category,
       direction: relDef.direction ?? 'unidirectional',
       shortLabel: relDef.shortLabel,
+      flowKind: relDef.flowKind,
+      tier: relDef.tier,
       businessSummary: relDef.businessSummary,
       properties: [],
       lineStyle: relDef.category === 'data_flow' ? 'dashed' : 'solid'
@@ -123,7 +139,7 @@ function assembleBlueprint(params: {
   const firstId = keyToAssetId.get(params.assets[0]?.key ?? '')
   const midId = keyToAssetId.get(params.assets[Math.floor(params.assets.length / 2)]?.key ?? '')
 
-  return {
+  const project: ArchProjectFile = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     projectId: nanoid(),
     name: params.name,
@@ -187,6 +203,150 @@ function assembleBlueprint(params: {
     createdAt: now,
     updatedAt: now
   }
+
+  if (params.ecommerceDrills) addEcommerceDrills(project, keyToAssetId)
+  return project
+}
+
+function addEcommerceDrills(project: ArchProjectFile, ids: Map<string, string>): void {
+  const asset = (key: string): AssetEntity => project.assets[ids.get(key)!]
+  const assetIds = (...keys: string[]): string[] => keys.map((key) => asset(key).id)
+  const links = (...pairs: Array<[string, string]>): string[] =>
+    Object.values(project.relations)
+      .filter((edge) =>
+        pairs.some(
+          ([from, to]) =>
+            edge.sourceAssetId === asset(from).id && edge.targetAssetId === asset(to).id
+        )
+      )
+      .map((edge) => edge.id)
+
+  const copy: Record<string, [string, string]> = {
+    waf: ['商城安全入口', '拦截异常请求，放行正常访问'],
+    gw: ['交易流量入口', '按容量分配下单和支付请求'],
+    gwBackup: ['备用交易入口', '主入口离线时接管'],
+    order: ['订单处理', '保留已确认的下单记录'],
+    product: ['商品查询', '高峰期间优先保住商品浏览'],
+    pay: ['支付结算', '支付重试时避免重复扣款'],
+    redis: ['商品快速查询', '缓存热销商品，减少数据库压力'],
+    redisBackup: ['备用商品缓存', '缓存主节点离线时接管'],
+    mq: ['订单排队缓冲', '高峰请求排队等待处理'],
+    mysql: ['交易数据存储', '记录订单与支付结果'],
+    mysqlBackup: ['备用交易数据', '主库离线时接管交易数据'],
+    host: ['生产宿主机 A', '承载商城入口与订单服务'],
+    hostB: ['生产宿主机 B', '承载查询、支付及主数据'],
+    hostC: ['灾备宿主机 C', '隔离部署备用组件']
+  }
+  for (const [key, [businessRole, resiliencePromise]] of Object.entries(copy)) {
+    Object.assign(asset(key), { businessRole, resiliencePromise })
+  }
+
+  project.executiveOverview = {
+    headline: '电商稳定性演练',
+    slaMetrics: [
+      {
+        id: nanoid(),
+        label: '交易恢复目标',
+        value: '≤ 30 秒',
+        linkedAssetIds: assetIds('mysql', 'mysqlBackup', 'order')
+      },
+      {
+        id: nanoid(),
+        label: '高峰请求',
+        value: '优先保障下单',
+        linkedAssetIds: assetIds('gw', 'order', 'mq')
+      },
+      {
+        id: nanoid(),
+        label: '商城入口',
+        value: '正常流量放行',
+        linkedAssetIds: assetIds('waf', 'gw')
+      }
+    ]
+  }
+  const scenarios: ResilienceDrill[] = [
+    {
+      id: nanoid(),
+      name: '交易主库故障',
+      kind: 'node_outage',
+      targetAssetIds: assetIds('mysql'),
+      failoverAssetIds: assetIds('mysqlBackup'),
+      brokenRelationIds: links(['order', 'mysql'], ['pay', 'mysql']),
+      rerouteRelationIds: links(['order', 'mysqlBackup'], ['pay', 'mysqlBackup']),
+      basicOutcome: {
+        rtoLabel: '等待人工恢复',
+        businessImpact: '下单和支付写入暂停',
+        dataLoss: '取决于备份与日志',
+        summary: '主库恢复并完成交易核对后才能恢复写入。'
+      },
+      haOutcome: {
+        rtoLabel: '目标 ≤ 30 秒',
+        businessImpact: '切换窗口内短暂重试',
+        dataLoss: '以备库已同步事务为准',
+        summary: '备用交易数据接管写入，恢复后核对同步窗口。'
+      }
+    },
+    {
+      id: nanoid(),
+      name: '大促流量突增',
+      kind: 'traffic_spike',
+      targetAssetIds: assetIds('gw', 'order'),
+      failoverAssetIds: assetIds('mq', 'redisBackup'),
+      rerouteRelationIds: links(['order', 'mq'], ['mq', 'mysql'], ['product', 'redisBackup']),
+      basicOutcome: {
+        rtoLabel: '随积压消退恢复',
+        businessImpact: '查询和下单可能超时',
+        dataLoss: '未确认请求需重新提交',
+        summary: '峰值请求同时进入服务，超时在下游扩大。'
+      },
+      haOutcome: {
+        rtoLabel: '峰值期间持续受理',
+        businessImpact: '部分订单排队',
+        dataLoss: '已确认订单保留',
+        summary: '订单排队缓冲峰值，备用缓存承担商品读取。'
+      }
+    },
+    {
+      id: nanoid(),
+      name: '商城入口异常流量',
+      kind: 'attack_mitigation',
+      targetAssetIds: assetIds('gw'),
+      failoverAssetIds: assetIds('waf', 'gwBackup'),
+      brokenRelationIds: links(['waf', 'gw']),
+      rerouteRelationIds: links(['waf', 'gwBackup'], ['gwBackup', 'order']),
+      basicOutcome: {
+        rtoLabel: '等待入口恢复',
+        businessImpact: '商城访问与下单受阻',
+        dataLoss: '已确认交易记录保留',
+        summary: '入口过载后，部分正常请求无法进入。'
+      },
+      haOutcome: {
+        rtoLabel: '目标 ≤ 30 秒',
+        businessImpact: '少量访问需要重试',
+        dataLoss: '已确认交易记录保留',
+        summary: '安全入口过滤异常请求，备用入口承接正常访问。'
+      }
+    }
+  ]
+  project.drills = scenarios
+  const script = project.scripts[0]
+  const steps: DirectorStep[] = scenarios.map((drill, index) => ({
+    id: nanoid(),
+    order: script.steps.length + index + 1,
+    title: drill.name,
+    canvasId: project.rootCanvasId,
+    renderMode: '3d-layered',
+    camera3d: resolveMetricCamera(project, project.rootCanvasId, '3d-layered', [
+      ...drill.targetAssetIds,
+      ...(drill.failoverAssetIds ?? [])
+    ]),
+    architectureVariant: 'ha',
+    drillId: drill.id,
+    autoCompareResult: true,
+    durationSec: 7,
+    narration: drill.haOutcome.summary
+  }))
+  script.steps.push(...steps)
 }
 
 export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
@@ -196,13 +356,14 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
     categoryTag: '互联网 / 云原生',
     summary:
       '涵盖 WAF 安全边界、Nginx 双活网关、订单/支付微服务、Redis 哨兵与 MySQL 主从读写分离。',
-    assetCount: 8,
-    relationCount: 7,
+    assetCount: 14,
+    relationCount: 19,
     buildProject: () =>
       assembleBlueprint({
         name: '高可用微服务电商架构',
         description: '面向高并发交易场景的多层解耦与高可用参考架构',
-        scriptTitle: '高可用交易架构 3 幕演播',
+        scriptTitle: '交易稳定性演播',
+        ecommerceDrills: true,
         annotations: [
           {
             kind: 'zone',
@@ -256,6 +417,7 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'order',
+            deployedOn: 'host',
             name: '订单中心微服务',
             layer: 'application',
             model3dPreset: 'service_box',
@@ -273,6 +435,7 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'pay',
+            deployedOn: 'hostB',
             name: '支付结算微服务',
             layer: 'application',
             model3dPreset: 'service_box',
@@ -290,7 +453,8 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'redis',
-            name: 'Redis 哨兵缓存集群',
+            name: 'Redis 缓存主节点',
+            deployedOn: 'hostB',
             layer: 'middleware',
             model3dPreset: 'cache_node',
             summary: '热点商品缓存与分布式锁',
@@ -307,6 +471,8 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'mq',
+            deployedOn: 'hostC',
+            tier: 'ha_addon',
             name: 'Kafka 消息队列集群',
             layer: 'middleware',
             model3dPreset: 'message_queue',
@@ -319,7 +485,8 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'mysql',
-            name: 'MySQL 主从数据库集群',
+            name: 'MySQL 交易主库',
+            deployedOn: 'hostB',
             layer: 'middleware',
             model3dPreset: 'database',
             summary: '交易订单持久化与读写分离',
@@ -336,25 +503,213 @@ export const STARTER_BLUEPRINTS: StarterBlueprintMeta[] = [
           },
           {
             key: 'host',
-            name: '核心计算物理集群',
+            name: '生产宿主机 A',
             layer: 'physical',
             model3dPreset: 'server_rack',
             summary: '承载 K8s 容器节点的物理刀片机柜',
             businessSummary: '提供跨机架电源与网络冗余基础设施底座',
-            x: 660,
-            y: 280,
-            properties: [{ key: '物理规格', value: '64C 256G × 6台' }],
+            x: 180,
+            y: 780,
+            properties: [{ key: '物理规格', value: '64C 256G' }],
             visibleKeys: ['物理规格']
+          },
+          {
+            key: 'product',
+            name: '商品服务',
+            layer: 'application',
+            model3dPreset: 'service_box',
+            summary: '商品展示与查询',
+            businessSummary: '提供商品详情与库存查询',
+            deployedOn: 'hostB',
+            x: 720,
+            y: 300,
+            properties: [{ key: '端口', value: '8082' }],
+            visibleKeys: ['端口']
+          },
+          {
+            key: 'gwBackup',
+            name: 'Nginx 备用网关',
+            layer: 'network',
+            model3dPreset: 'load_balancer',
+            summary: '接管主入口流量',
+            businessSummary: '主网关不可用时承接订单和支付',
+            tier: 'ha_addon',
+            deployedOn: 'hostC',
+            x: 690,
+            y: 90,
+            properties: [],
+            visibleKeys: []
+          },
+          {
+            key: 'redisBackup',
+            name: 'Redis 缓存从节点',
+            layer: 'middleware',
+            model3dPreset: 'cache_node',
+            summary: '复制热点缓存',
+            businessSummary: '缓存主节点中断时继续承载读取',
+            tier: 'ha_addon',
+            deployedOn: 'hostC',
+            x: 200,
+            y: 630,
+            properties: [],
+            visibleKeys: []
+          },
+          {
+            key: 'mysqlBackup',
+            name: 'MySQL 交易从库',
+            layer: 'middleware',
+            model3dPreset: 'database',
+            summary: '复制交易数据',
+            businessSummary: '交易主库故障后接管写入',
+            tier: 'ha_addon',
+            deployedOn: 'hostC',
+            x: 630,
+            y: 630,
+            properties: [],
+            visibleKeys: []
+          },
+          {
+            key: 'hostB',
+            name: '生产宿主机 B',
+            layer: 'physical',
+            model3dPreset: 'physical_server',
+            summary: '承载生产查询、支付及数据',
+            businessSummary: '隔离部署商品查询与数据服务',
+            x: 430,
+            y: 780,
+            properties: [],
+            visibleKeys: []
+          },
+          {
+            key: 'hostC',
+            name: '灾备宿主机 C',
+            layer: 'physical',
+            model3dPreset: 'physical_server',
+            summary: '承载备用组件',
+            businessSummary: '故障时提供独立的备用资源',
+            tier: 'ha_addon',
+            x: 680,
+            y: 780,
+            properties: [],
+            visibleKeys: []
           }
         ],
         relations: [
-          { from: 'waf', to: 'gw', category: 'network', shortLabel: 'HTTPS :443' },
-          { from: 'gw', to: 'order', category: 'rpc_api', shortLabel: 'HTTP :8080' },
-          { from: 'gw', to: 'pay', category: 'rpc_api', shortLabel: 'HTTP :8081' },
-          { from: 'order', to: 'redis', category: 'data_flow', shortLabel: 'TCP :6379' },
-          { from: 'order', to: 'mq', category: 'data_flow', shortLabel: '异步下单事件' },
-          { from: 'order', to: 'mysql', category: 'data_flow', shortLabel: 'JDBC :3306' },
-          { from: 'pay', to: 'mysql', category: 'data_flow', shortLabel: '账务事务写' }
+          {
+            from: 'waf',
+            to: 'gw',
+            category: 'network',
+            shortLabel: 'HTTPS :443',
+            flowKind: 'security'
+          },
+          { from: 'gw', to: 'order', category: 'rpc_api', shortLabel: '下单', flowKind: 'write' },
+          { from: 'gw', to: 'pay', category: 'rpc_api', shortLabel: '支付', flowKind: 'write' },
+          { from: 'gw', to: 'product', category: 'rpc_api', shortLabel: '浏览', flowKind: 'read' },
+          {
+            from: 'order',
+            to: 'redis',
+            category: 'data_flow',
+            shortLabel: '库存读取',
+            flowKind: 'read'
+          },
+          {
+            from: 'order',
+            to: 'mq',
+            category: 'data_flow',
+            shortLabel: '订单排队',
+            flowKind: 'async'
+          },
+          {
+            from: 'order',
+            to: 'mysql',
+            category: 'data_flow',
+            shortLabel: '订单写入',
+            flowKind: 'write'
+          },
+          {
+            from: 'pay',
+            to: 'mysql',
+            category: 'data_flow',
+            shortLabel: '账务写入',
+            flowKind: 'write'
+          },
+          {
+            from: 'product',
+            to: 'redis',
+            category: 'data_flow',
+            shortLabel: '商品缓存',
+            flowKind: 'read'
+          },
+          {
+            from: 'product',
+            to: 'redisBackup',
+            category: 'data_flow',
+            shortLabel: '备用读取',
+            flowKind: 'failover'
+          },
+          {
+            from: 'redis',
+            to: 'redisBackup',
+            category: 'data_flow',
+            shortLabel: '缓存复制',
+            flowKind: 'replication'
+          },
+          {
+            from: 'mysql',
+            to: 'mysqlBackup',
+            category: 'data_flow',
+            shortLabel: '交易复制',
+            flowKind: 'replication'
+          },
+          {
+            from: 'order',
+            to: 'mysqlBackup',
+            category: 'data_flow',
+            shortLabel: '订单切换',
+            flowKind: 'failover'
+          },
+          {
+            from: 'pay',
+            to: 'mysqlBackup',
+            category: 'data_flow',
+            shortLabel: '支付切换',
+            flowKind: 'failover'
+          },
+          {
+            from: 'waf',
+            to: 'gwBackup',
+            category: 'network',
+            shortLabel: '接管入口',
+            flowKind: 'failover'
+          },
+          {
+            from: 'gwBackup',
+            to: 'order',
+            category: 'rpc_api',
+            shortLabel: '接管下单',
+            flowKind: 'failover'
+          },
+          {
+            from: 'gwBackup',
+            to: 'pay',
+            category: 'rpc_api',
+            shortLabel: '接管支付',
+            flowKind: 'failover'
+          },
+          {
+            from: 'gwBackup',
+            to: 'product',
+            category: 'rpc_api',
+            shortLabel: '接管查询',
+            flowKind: 'failover'
+          },
+          {
+            from: 'mq',
+            to: 'mysql',
+            category: 'data_flow',
+            shortLabel: '平稳落账',
+            flowKind: 'async'
+          }
         ]
       })
   },

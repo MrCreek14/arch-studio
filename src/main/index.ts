@@ -130,6 +130,9 @@ function registerIpc(templates: TemplateRepo, projects: ProjectRepo): void {
     }
     return window.isMaximized()
   })
+  handle('window:setFullScreen', (window, enabled) => {
+    window.setFullScreen(enabled)
+  })
   handle('window:close', (window) => {
     window.close()
   })

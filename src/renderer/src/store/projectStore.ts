@@ -18,6 +18,7 @@ import {
   type ViewEdge,
   type ViewNode
 } from '../../../shared/schema'
+import type { RawDirectorScript } from '../../../shared/ipc-channels'
 import { ARCH_LAYER_META, countAssetUsage, RELATION_CATEGORY_META } from '../lib/archMeta'
 import {
   assignNodeToZone,
@@ -117,7 +118,10 @@ function buildIncrementedAssetName(baseName: string, existingNames: Set<string>)
   return candidate
 }
 
+type ResilienceConfig = Pick<ArchProjectFile, 'executiveOverview' | 'drills'>
+
 interface ProjectState {
+  updateResilienceConfig: (patch: Partial<ResilienceConfig>) => void
   project: ArchProjectFile
   activeCanvasId: string
   currentProjectId: string | null
@@ -195,12 +199,14 @@ interface ProjectState {
   deleteAnnotation: (annotationId: string) => void
   savePerspective: (perspective: ArchPerspective) => void
   deletePerspective: (id: string) => void
-  applyGeneratedTopology: (payload: {
-    assets: AssetEntity[]
-    relations: RelationEntity[]
-    annotations?: CanvasAnnotation[]
-    mode: 'append' | 'replace'
-  }) => void
+  applyGeneratedTopology: (
+    payload: ResilienceConfig & {
+      assets: AssetEntity[]
+      relations: RelationEntity[]
+      annotations?: CanvasAnnotation[]
+      mode: 'append' | 'replace'
+    }
+  ) => void
 
   connectViewNodes: (params: {
     sourceViewNodeId: string
@@ -231,7 +237,7 @@ interface ProjectState {
   deleteBookmark: (id: string) => void
   reorderBookmarks: (ids: string[]) => void
 
-  addScript: (script: PresentationScript) => void
+  addScript: (script: PresentationScript, generated?: RawDirectorScript) => void
   createManualScript: (name?: string) => PresentationScript
   appendDirectorStep: (
     scriptId: string,
@@ -1757,6 +1763,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         if (edges.length !== canvas.edges.length) nextCanvases[id] = { ...canvas, edges }
       }
 
+      const overview = state.project.executiveOverview
+      const executiveOverview =
+        overview && assetSet.size > 0
+          ? {
+              ...overview,
+              slaMetrics: overview.slaMetrics.map((metric) =>
+                metric.linkedAssetIds?.some((id) => assetSet.has(id))
+                  ? {
+                      ...metric,
+                      linkedAssetIds: metric.linkedAssetIds.filter((id) => !assetSet.has(id))
+                    }
+                  : metric
+              )
+            }
+          : overview
+
       return {
         activeCanvasId: nextCanvases[state.activeCanvasId]
           ? state.activeCanvasId
@@ -1770,7 +1792,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           updatedAt: now,
           assets: nextAssets,
           relations: nextRelations,
-          canvases: nextCanvases
+          canvases: nextCanvases,
+          executiveOverview
         }
       }
     })
@@ -2066,6 +2089,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           updatedAt: now,
           assets: isReplace ? addedAssets : { ...state.project.assets, ...addedAssets },
           relations: isReplace ? addedRelations : { ...state.project.relations, ...addedRelations },
+          executiveOverview:
+            payload.executiveOverview ?? (isReplace ? undefined : state.project.executiveOverview),
+          drills: isReplace
+            ? payload.drills
+            : payload.drills?.length
+              ? [...(state.project.drills ?? []), ...payload.drills]
+              : state.project.drills,
           canvases: {
             ...state.project.canvases,
             [canvas.id]: {
@@ -2082,19 +2112,67 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     })
   },
 
-  addScript: (script) => {
+  updateResilienceConfig: (patch) => {
     const now = new Date().toISOString()
-    set((state) => ({
-      past: pushPast(state.past, state.project),
-      future: [],
-      isDirty: true,
-      lastEditMeta: null,
-      project: {
-        ...state.project,
-        updatedAt: now,
-        scripts: [script, ...state.project.scripts]
+    const key = `resilience:${Object.keys(patch).join(',')}`
+    const timestamp = Date.now()
+    set((state) => {
+      const coalesce =
+        state.lastEditMeta?.key === key &&
+        timestamp - state.lastEditMeta.timestamp < EDIT_COALESCE_MS
+      return {
+        past: coalesce ? state.past : pushPast(state.past, state.project),
+        future: [],
+        isDirty: true,
+        lastEditMeta: { key, timestamp },
+        project: { ...state.project, ...patch, updatedAt: now }
       }
-    }))
+    })
+  },
+
+  addScript: (script, generated) => {
+    const now = new Date().toISOString()
+    set((state) => {
+      const assets = { ...state.project.assets }
+      const relations = { ...state.project.relations }
+      for (const { id, businessRole, resiliencePromise, tier } of generated?.assetUpdates ?? []) {
+        const asset = assets[id]
+        if (asset)
+          assets[id] = {
+            ...asset,
+            businessRole: businessRole ?? asset.businessRole,
+            resiliencePromise: resiliencePromise ?? asset.resiliencePromise,
+            tier: tier ?? asset.tier,
+            updatedAt: now
+          }
+      }
+      for (const { id, flowKind, tier } of generated?.relationUpdates ?? []) {
+        const relation = relations[id]
+        if (relation)
+          relations[id] = {
+            ...relation,
+            flowKind: flowKind ?? relation.flowKind,
+            tier: tier ?? relation.tier
+          }
+      }
+      return {
+        past: pushPast(state.past, state.project),
+        future: [],
+        isDirty: true,
+        lastEditMeta: null,
+        project: {
+          ...state.project,
+          updatedAt: now,
+          scripts: [script, ...state.project.scripts],
+          assets,
+          relations,
+          executiveOverview: generated?.executiveOverview ?? state.project.executiveOverview,
+          drills: generated?.drills?.length
+            ? [...(state.project.drills ?? []), ...generated.drills]
+            : state.project.drills
+        }
+      }
+    })
   },
 
   createManualScript: (name) => {

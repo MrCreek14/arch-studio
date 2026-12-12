@@ -19,9 +19,9 @@ import { useUiStore } from '../../store/uiStore'
 
 const SCENARIO_PRESETS = [
   {
-    label: '高层 3 分钟总览',
+    label: '3 分钟架构总览',
     prompt:
-      '面向客户高层做 3 分钟总览汇报：先用 3D 分层视角自底向上总览物理机与网络隔离，再切入沙盘并高亮核心业务高可用链路，最后总结整体扩展性与稳定性。'
+      '生成 3 分钟架构总览：先用 3D 分层视角自底向上总览物理机与网络隔离，再切入沙盘并高亮核心业务高可用链路，最后总结整体扩展性与稳定性。'
   },
   {
     label: '核心业务全链路穿透',
@@ -31,7 +31,7 @@ const SCENARIO_PRESETS = [
   {
     label: '基础设施与部署清单解读',
     prompt:
-      '面向运维与架构评审团队：重点展示 3D 沙盘下的宿主机资源分布、单机多模块承载归属、关键端口策略以及核心中间件连接关系。'
+      '重点展示 3D 沙盘下的宿主机资源分布、单机多模块承载归属、关键端口策略以及核心中间件连接关系。'
   }
 ] as const
 
@@ -161,7 +161,7 @@ function AIDirectorPanelContent({
         modelOverride: modelMode
       })
       const finalScript = buildPresentationScriptFromRaw(project, rawScript)
-      addScript(finalScript)
+      addScript(finalScript, rawScript)
       showToast(`已生成 ${finalScript.steps.length} 步演播剧本「${finalScript.name}」`)
       onScriptCreated(finalScript)
       onClose()
@@ -244,7 +244,7 @@ function AIDirectorPanelContent({
           disabled={generating}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="输入本次汇报的受众、时长或关注链路，例如：给客户高层做 2 分钟汇报，先看物理高可用再拆解订单链路..."
+          placeholder="输入演示目标、时长或关注链路，例如：用 2 分钟介绍基础设施高可用，再拆解订单链路..."
           className="w-full resize-none rounded-lg border border-line bg-panel px-3 py-2 text-xs leading-5 text-ink disabled:bg-workspace/60"
         />
 

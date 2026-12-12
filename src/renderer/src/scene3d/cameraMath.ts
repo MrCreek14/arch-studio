@@ -21,6 +21,33 @@ function roundCamera(cam: Camera3DState): Camera3DState {
   }
 }
 
+export function resolveMetricCamera(
+  project: ArchProjectFile,
+  canvasId: string,
+  mode: PresentationRenderMode,
+  assetIds: string[]
+): Camera3DState | undefined {
+  const layout = computeSceneLayout3D(project.canvases[canvasId], project.assets)
+  const nodes = layout.nodes.filter((node) => assetIds.includes(node.assetId))
+  if (!nodes.length) return undefined
+
+  const minX = Math.min(...nodes.map((node) => node.x - node.footprint.width / 2))
+  const maxX = Math.max(...nodes.map((node) => node.x + node.footprint.width / 2))
+  const minZ = Math.min(...nodes.map((node) => node.z - node.footprint.depth / 2))
+  const maxZ = Math.max(...nodes.map((node) => node.z + node.footprint.depth / 2))
+  const heights = nodes.map((node) => getNodeY(node, mode))
+  const minY = Math.min(...heights)
+  const maxY = Math.max(...heights)
+  const x = (minX + maxX) / 2
+  const z = (minZ + maxZ) / 2
+  const y = (minY + maxY) / 2 + 0.8
+  const distance = Math.max(6.4, Math.hypot(maxX - minX, maxZ - minZ, maxY - minY) * 1.45)
+  return roundCamera({
+    target: [x, y, z],
+    position: [x + distance * 0.78, y + distance * 0.62, z + distance * 0.86]
+  })
+}
+
 function getNodeY(node: NodeLayout3D, mode: PresentationRenderMode): number {
   return mode === '3d-sandbox' ? node.sandboxY : node.layeredY
 }
@@ -148,7 +175,10 @@ export function buildPresentationScriptFromRaw(
     focusedRelationId: item.focusedRelationId,
     traceHighlightAssetId: item.traceHighlightAssetId,
     highlightPropertyKeys: item.highlightPropertyKeys,
-    narration: item.narration
+    narration: item.narration,
+    architectureVariant: item.architectureVariant,
+    drillId: item.drillId,
+    autoCompareResult: item.autoCompareResult
   }))
 
   return {

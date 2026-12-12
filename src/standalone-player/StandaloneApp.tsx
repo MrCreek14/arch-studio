@@ -21,12 +21,23 @@ import {
 import { ReadonlyDetailCard } from '../renderer/src/components/presentation/ReadonlyDetailCard'
 import {
   PresentationDock,
+  PresentationLeftRail,
   PresentationNarration
 } from '../renderer/src/components/presentation/PresentationDock'
+import {
+  DrillResult,
+  ExecutiveStatus,
+  ResilienceDock
+} from '../renderer/src/components/presentation/ResiliencePresentation'
+import {
+  directorStepDelay,
+  useResiliencePresentation
+} from '../renderer/src/components/presentation/useResiliencePresentation'
 import { ScriptPlayerBar } from '../renderer/src/components/presentation/ScriptPlayerBar'
 import { SlideOverlayCard } from '../renderer/src/components/presentation/SlideOverlayCard'
 import { ARCH_LAYER_META, RELATION_CATEGORY_META } from '../renderer/src/lib/archMeta'
 import { ArchScene3D } from '../renderer/src/scene3d/ArchScene3D'
+import { resolveMetricCamera } from '../renderer/src/scene3d/cameraMath'
 import type { CameraRigHandle } from '../renderer/src/scene3d/CameraRig'
 import { findCanvasPath } from '../renderer/src/utils/canvasGeometry'
 import { canOrbitDirectorStep } from '../renderer/src/utils/directorStep'
@@ -36,8 +47,10 @@ import type {
   ArchProjectFile,
   CameraBookmark,
   DirectorStep,
+  ResilienceDrill,
   PresentationRenderMode
 } from '../shared/schema'
+import { findResilienceCanvas } from '../shared/resilience'
 import { MOCK_STANDALONE_PROJECT } from './mockProject'
 
 export interface StandalonePayload {
@@ -112,6 +125,7 @@ interface PendingCameraApply {
   focusedAssetId?: string
   camera3d?: CameraBookmark['camera3d']
   durationMs: number
+  onComplete?: () => void
 }
 
 export function StandaloneApp(): React.JSX.Element {
@@ -146,6 +160,13 @@ export function StandaloneApp(): React.JSX.Element {
   const [activeStepIndex, setActiveStepIndex] = useState(0)
   const [hasAppliedStep, setHasAppliedStep] = useState(Boolean(initialStep))
   const [isPlayingScript, setIsPlayingScript] = useState(false)
+  const resilience = useResiliencePresentation()
+  const { applyStep: applyResilienceStep, clear: clearDrill, changeVariant } = resilience
+  const hasExecutiveData = Boolean(
+    project.executiveOverview ||
+    project.drills?.length ||
+    Object.values(project.assets).some((asset) => asset.businessRole || asset.resiliencePromise)
+  )
   const [visibleLayers, setVisibleLayers] = useState<ArchLayer[] | null>(null)
   const [executiveMode, setExecutiveMode] = useState(initial.executiveMode)
 
@@ -199,6 +220,8 @@ export function StandaloneApp(): React.JSX.Element {
     (bm: CameraBookmark) => {
       if (!project.canvases[bm.canvasId]) return
       setIsPlayingScript(false)
+      clearDrill()
+      changeVariant('ha')
       setActiveBookmarkId(bm.id)
       setCanvasNavStack(findCanvasPath(project, bm.canvasId))
 
@@ -235,11 +258,12 @@ export function StandaloneApp(): React.JSX.Element {
         setTraceAnchorAssetId(null)
       }
     },
-    [activeCanvasId, project, renderMode]
+    [activeCanvasId, changeVariant, clearDrill, project, renderMode]
   )
 
   const applyDirectorStep = useCallback(
     (step: DirectorStep) => {
+      const onComplete = applyResilienceStep(step, project.drills)
       const targetCanvasId = project.canvases[step.canvasId] ? step.canvasId : project.rootCanvasId
       setHasAppliedStep(true)
       setCanvasNavStack(findCanvasPath(project, targetCanvasId))
@@ -251,7 +275,8 @@ export function StandaloneApp(): React.JSX.Element {
           viewport2d: step.viewport2d,
           focusedAssetId: step.focusedAssetId,
           camera3d: step.camera3d,
-          durationMs: 820
+          durationMs: 820,
+          onComplete
         }
         setRenderMode(step.renderMode)
       } else if (step.renderMode === '2d') {
@@ -263,7 +288,9 @@ export function StandaloneApp(): React.JSX.Element {
           canvas2dRef.current?.fitView()
         }
       } else if (step.camera3d) {
-        cameraRigRef.current?.flyTo(step.camera3d, 820)
+        cameraRigRef.current?.flyTo(step.camera3d, 820, onComplete)
+      } else {
+        onComplete?.()
       }
 
       if (step.focusedAssetId && project.assets[step.focusedAssetId]) {
@@ -283,7 +310,7 @@ export function StandaloneApp(): React.JSX.Element {
         setTraceAnchorAssetId(null)
       }
     },
-    [activeCanvasId, project, renderMode]
+    [activeCanvasId, applyResilienceStep, project, renderMode]
   )
 
   useEffect(() => {
@@ -301,11 +328,18 @@ export function StandaloneApp(): React.JSX.Element {
           canvas2dRef.current?.fitView()
         }
       } else if (pending.camera3d) {
-        cameraRigRef.current?.flyTo(pending.camera3d, pending.durationMs)
+        cameraRigRef.current?.flyTo(pending.camera3d, pending.durationMs, pending.onComplete)
+      } else {
+        pending.onComplete?.()
       }
     }, 90)
     return () => window.clearTimeout(timer)
   }, [renderMode, activeCanvasId])
+
+  useEffect(() => {
+    if (!initialStep) return
+    applyResilienceStep(initialStep, project.drills)?.()
+  }, [applyResilienceStep, initialStep, project.drills])
 
   const selectScriptStep = useCallback(
     (index: number) => {
@@ -332,11 +366,11 @@ export function StandaloneApp(): React.JSX.Element {
         }
         selectScriptStep(clampedStepIndex + 1)
       },
-      Math.max(2, step.durationSec) * 1000
+      directorStepDelay(project, step)
     )
 
     return () => window.clearTimeout(timer)
-  }, [activeScript, clampedStepIndex, dockTab, isPlayingScript, selectScriptStep])
+  }, [activeScript, clampedStepIndex, dockTab, isPlayingScript, project, selectScriptStep])
 
   const toggleScriptPlayback = useCallback(() => {
     if (!currentStep) return
@@ -376,6 +410,7 @@ export function StandaloneApp(): React.JSX.Element {
         }
         return
       }
+      if (event.target instanceof HTMLButtonElement && event.key === ' ') return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
         if (dockTab === 'scripts' && activeScript && activeScript.steps.length > 0) {
@@ -399,6 +434,7 @@ export function StandaloneApp(): React.JSX.Element {
         }
       } else if (event.key === 'Escape') {
         setIsPlayingScript(false)
+        clearDrill()
         setTraceAnchorAssetId(null)
       }
     }
@@ -407,6 +443,7 @@ export function StandaloneApp(): React.JSX.Element {
   }, [
     activeScript,
     clampedStepIndex,
+    clearDrill,
     currentStep,
     dockTab,
     searchOpen,
@@ -496,12 +533,21 @@ export function StandaloneApp(): React.JSX.Element {
     const childId = project.assets[assetId]?.childCanvasId
     if (!childId || !project.canvases[childId]) return
     setIsPlayingScript(false)
+    clearDrill()
     setCanvasNavStack((prev) => {
       const idx = prev.indexOf(childId)
       return idx >= 0 ? prev.slice(0, idx + 1) : [...prev, childId]
     })
     setSelectedAssetId(null)
     setSelectedRelationId(null)
+  }
+
+  const playManualDrill = (drill: ResilienceDrill): void => {
+    setIsPlayingScript(false)
+    pendingCameraRef.current = null
+    const canvasId = findResilienceCanvas(project, activeCanvasId, drill.targetAssetIds)
+    if (canvasId !== activeCanvasId) setCanvasNavStack(findCanvasPath(project, canvasId))
+    resilience.play(drill)
   }
 
   const toggleTheme = (): void => {
@@ -575,6 +621,11 @@ export function StandaloneApp(): React.JSX.Element {
             selectedAssetId={selectedAssetId}
             selectedRelationId={selectedRelationId}
             traceHighlight={traceHighlight}
+            executiveMode={executiveMode && hasExecutiveData}
+            architectureVariant={resilience.variant}
+            restoredAt={resilience.restoredAt}
+            drillRun={resilience.run}
+            metricAssetIds={resilience.focusedIds}
             visibleLayers={visibleLayers}
             theme={theme}
             autoRotate={canOrbitDirectorStep(displayedStep) && displayedStep?.autoRotate === true}
@@ -600,10 +651,10 @@ export function StandaloneApp(): React.JSX.Element {
         )}
 
         {/* 顶部悬浮控制胶囊 */}
-        <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex flex-wrap items-center justify-between gap-2">
+        <div className="pointer-events-none absolute inset-x-4 top-4 z-20 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <nav
             aria-label="演示面包屑"
-            className="pointer-events-auto flex max-w-[36vw] items-center gap-1 overflow-hidden rounded-full border border-line bg-panel/90 px-3.5 py-1.5 text-xs shadow-md backdrop-blur-md"
+            className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 justify-self-start overflow-hidden presentation-pill px-3.5 py-1.5"
           >
             <span className="truncate font-semibold text-ink">{project.name}</span>
             {breadcrumbs.map((crumb, idx) => {
@@ -619,6 +670,7 @@ export function StandaloneApp(): React.JSX.Element {
                       className="truncate rounded px-1 py-0.5 text-muted hover:text-ink"
                       onClick={() => {
                         setIsPlayingScript(false)
+                        clearDrill()
                         setCanvasNavStack((prev) => prev.slice(0, idx + 1))
                         setSelectedAssetId(null)
                         setSelectedRelationId(null)
@@ -632,45 +684,48 @@ export function StandaloneApp(): React.JSX.Element {
             })}
           </nav>
 
-          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-line bg-panel/90 p-1 text-xs shadow-md backdrop-blur-md">
+          <div
+            role="group"
+            aria-label="视图模式"
+            className="pointer-events-auto flex items-center gap-1 whitespace-nowrap presentation-pill p-1 max-md:col-span-2 max-md:row-start-2 max-md:justify-self-center"
+          >
             {MODE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => {
                   setIsPlayingScript(false)
+                  clearDrill()
                   setRenderMode(opt.id)
                 }}
-                className={`rounded-full px-3 py-1 font-medium transition-colors ${
-                  renderMode === opt.id
-                    ? 'bg-accent text-white shadow-2xs'
-                    : 'text-muted hover:text-ink'
-                }`}
+                aria-pressed={renderMode === opt.id}
+                className="presentation-segment"
               >
                 {opt.label}
               </button>
             ))}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="pointer-events-auto col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-1.5 md:col-start-3">
             <button
               type="button"
-              title="切换非技术人员视角（优先展示业务价值与术语解释，收起底层端口参数）"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors ${
+              title="切换业务视角（优先展示业务价值与术语解释，收起底层端口参数）"
+              aria-pressed={executiveMode}
+              className={`presentation-pill presentation-pill-button transition-colors ${
                 executiveMode
                   ? 'border-accent bg-accent text-white'
-                  : 'border-line bg-panel/90 text-ink hover:border-accent hover:text-accent'
+                  : 'text-ink hover:border-accent hover:text-accent'
               }`}
               onClick={() => setExecutiveMode((v) => !v)}
             >
               <Briefcase size={13} aria-hidden="true" />
-              <span className="hidden md:inline">非技术人员视角</span>
+              <span className="hidden md:inline">业务视角</span>
             </button>
 
             <button
               type="button"
               title="搜索资产、IP 或端口 (Ctrl+K)"
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 text-xs font-medium text-ink shadow-md backdrop-blur-md hover:border-accent hover:text-accent"
+              className="presentation-pill presentation-pill-button text-ink hover:border-accent hover:text-accent"
               onClick={() => setSearchOpen(true)}
             >
               <Search size={13} aria-hidden="true" />
@@ -680,7 +735,7 @@ export function StandaloneApp(): React.JSX.Element {
             <button
               type="button"
               title="重置镜头"
-              className="grid size-8 place-items-center rounded-full border border-line bg-panel/90 text-ink shadow-md backdrop-blur-md hover:border-accent hover:text-accent"
+              className="presentation-pill grid size-8 place-items-center text-ink hover:border-accent hover:text-accent"
               onClick={() => {
                 setIsPlayingScript(false)
                 if (renderMode === '2d') {
@@ -696,7 +751,7 @@ export function StandaloneApp(): React.JSX.Element {
             <button
               type="button"
               title="切换浅色/深色外观"
-              className="grid size-8 place-items-center rounded-full border border-line bg-panel/90 text-ink shadow-md backdrop-blur-md hover:border-accent hover:text-accent"
+              className="presentation-pill grid size-8 place-items-center text-ink hover:border-accent hover:text-accent"
               onClick={toggleTheme}
             >
               {theme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
@@ -705,54 +760,69 @@ export function StandaloneApp(): React.JSX.Element {
             <button
               type="button"
               title={isFullscreen ? '退出全屏' : '全屏演示'}
-              className="grid size-8 place-items-center rounded-full border border-line bg-panel/90 text-ink shadow-md backdrop-blur-md hover:border-accent hover:text-accent"
+              className="presentation-pill grid size-8 place-items-center text-ink hover:border-accent hover:text-accent"
               onClick={toggleFullscreen}
             >
               {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
             </button>
           </div>
-        </div>
-
-        {traceName && (
-          <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-panel/95 px-3.5 py-1 text-xs shadow-md">
-              <GitBranch size={13} className="text-accent" aria-hidden="true" />
-              <span>
-                正在溯源：<strong className="font-medium">{traceName}</strong>
-              </span>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded-full bg-workspace px-2 py-0.5 text-[11px] text-muted hover:text-ink"
-                onClick={() => setTraceAnchorAssetId(null)}
-              >
-                <X size={11} aria-hidden="true" />
-                退出
-              </button>
-            </div>
+          <div className="col-span-full flex min-w-0 flex-col items-center gap-2 empty:hidden">
+            {traceName && (
+              <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-accent/40 bg-panel/95 px-3.5 py-1 text-xs shadow-md">
+                <GitBranch size={13} className="text-accent" aria-hidden="true" />
+                <span>
+                  正在溯源：<strong className="font-medium">{traceName}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full bg-workspace px-2 py-0.5 text-[11px] text-muted hover:text-ink"
+                  onClick={() => setTraceAnchorAssetId(null)}
+                >
+                  <X size={11} aria-hidden="true" />
+                  退出
+                </button>
+              </div>
+            )}
+            {renderMode !== '2d' && (
+              <ExecutiveStatus
+                project={project}
+                state={resilience}
+                theme={theme}
+                onFocus={(ids) => {
+                  const canvasId = findResilienceCanvas(project, activeCanvasId, ids)
+                  const camera = resolveMetricCamera(project, canvasId, renderMode, ids)
+                  if (!camera) return
+                  setIsPlayingScript(false)
+                  resilience.setFocusedIds(ids)
+                  if (canvasId === activeCanvasId) cameraRigRef.current?.flyTo(camera)
+                  else {
+                    pendingCameraRef.current = { renderMode, camera3d: camera, durationMs: 680 }
+                    setCanvasNavStack(findCanvasPath(project, canvasId))
+                  }
+                }}
+              />
+            )}
           </div>
-        )}
+        </div>
 
         <SlideOverlayCard
           project={project}
-          step={displayedStep}
+          step={resilience.run ? null : displayedStep}
           stepIndex={clampedStepIndex}
           totalSteps={activeScript?.steps.length ?? 0}
         />
 
         <PresentationNarration
-          step={displayedStep}
+          step={
+            resilience.run && displayedStep?.drillId !== resilience.run.drill.id ? null : displayedStep
+          }
           stepIndex={clampedStepIndex}
           totalSteps={activeScript?.steps.length ?? 0}
           dockOpen={showDock && !dockCollapsed}
         />
-        <PresentationDock
-          collapsed={dockCollapsed}
-          progress={
-            currentStep ? `${clampedStepIndex + 1}/${activeScript?.steps.length}` : undefined
-          }
-          onExpand={() => setDockCollapsed(false)}
-          panel={
-            showDetail && (
+        <PresentationLeftRail
+          detail={
+            showDetail && resilience.run?.phase !== 'result' && (
               <ReadonlyDetailCard
                 className="max-h-full w-full"
                 project={project}
@@ -777,6 +847,54 @@ export function StandaloneApp(): React.JSX.Element {
               />
             )
           }
+          result={
+            renderMode !== '2d' && resilience.run?.phase === 'result' && (
+              <DrillResult
+                key={resilience.run.startedAt}
+                variant={resilience.variant}
+                run={resilience.run}
+                onCompare={(compare) => {
+                  setIsPlayingScript(false)
+                  resilience.setCompare(compare)
+                }}
+              />
+            )
+          }
+          footer={
+            <>
+              <LayerLegendControl
+                project={project}
+                canvasId={activeCanvasId}
+                visibleLayers={visibleLayers}
+                onChangeVisibleLayers={setVisibleLayers}
+              />
+              {initial.brandWatermark !== 'hidden' && (
+                <div className="text-[11px] tracking-wide text-muted/75 select-none">
+                  {initial.brandWatermark === 'custom' && initial.customBrandText
+                    ? initial.customBrandText
+                    : '层构 Stratum'}
+                </div>
+              )}
+            </>
+          }
+        />
+
+        <PresentationDock
+          auxiliaryControls={
+            renderMode !== '2d' && (
+              <ResilienceDock
+                project={project}
+                state={resilience}
+                pause={() => setIsPlayingScript(false)}
+                onPlay={playManualDrill}
+              />
+            )
+          }
+          collapsed={dockCollapsed}
+          progress={
+            currentStep ? `${clampedStepIndex + 1}/${activeScript?.steps.length}` : undefined
+          }
+          onExpand={() => setDockCollapsed(false)}
           controls={
             showDock && (
               <>
@@ -810,6 +928,8 @@ export function StandaloneApp(): React.JSX.Element {
                       aria-selected={dockTab === 'bookmarks'}
                       onClick={() => {
                         setIsPlayingScript(false)
+                        clearDrill()
+                        changeVariant('ha')
                         setDockTab('bookmarks')
                       }}
                       className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -834,6 +954,8 @@ export function StandaloneApp(): React.JSX.Element {
                     editable={false}
                     onSelectScript={(id) => {
                       setIsPlayingScript(false)
+                      clearDrill()
+                      changeVariant('ha')
                       setActiveScriptId(id)
                       setActiveStepIndex(0)
                       const target = project.scripts.find((s) => s.id === id)
@@ -881,21 +1003,6 @@ export function StandaloneApp(): React.JSX.Element {
             )
           }
         />
-        <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex flex-col items-start gap-2">
-          <LayerLegendControl
-            project={project}
-            canvasId={activeCanvasId}
-            visibleLayers={visibleLayers}
-            onChangeVisibleLayers={setVisibleLayers}
-          />
-          {initial.brandWatermark !== 'hidden' && (
-            <div className="text-[11px] tracking-wide text-muted/75 select-none">
-              {initial.brandWatermark === 'custom' && initial.customBrandText
-                ? initial.customBrandText
-                : '层构 Stratum'}
-            </div>
-          )}
-        </div>
       </div>
 
       {searchOpen && (
@@ -941,6 +1048,7 @@ export function StandaloneApp(): React.JSX.Element {
                         onClick={() => {
                           setIsPlayingScript(false)
                           if (hit.canvasId && hit.canvasId !== activeCanvasId) {
+                            clearDrill()
                             setCanvasNavStack(findCanvasPath(project, hit.canvasId))
                           }
                           if (hit.assetId) {

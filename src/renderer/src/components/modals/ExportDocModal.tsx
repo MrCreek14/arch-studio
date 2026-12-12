@@ -764,7 +764,7 @@ export function ExportDocModal({
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-line bg-panel px-3 py-2">
                   <div>
-                    <div className="font-medium text-ink">默认开启非技术人员视角</div>
+                    <div className="font-medium text-ink">默认开启业务视角</div>
                     <div className="text-[11px] text-muted">优先展示业务价值与术语解释</div>
                   </div>
                   <input

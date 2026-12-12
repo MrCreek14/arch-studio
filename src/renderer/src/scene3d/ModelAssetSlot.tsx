@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } fro
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { AssetEntity, Model3DPreset, PresentationRenderMode } from '../../../shared/schema'
+import { DRILL_MITIGATION_MS } from '../../../shared/resilience'
 import { getActiveCanvasFonts } from '../lib/fontPresets'
 import { LAYER_ACCENT_HEX, type NodeLayout3D } from './layout3d'
 
@@ -14,6 +15,14 @@ interface ModelAssetSlotProps {
   traceState: 'idle' | 'highlighted' | 'dimmed'
   theme: 'light' | 'dark'
   fontRevision?: number
+  executiveMode?: boolean
+  ghost?: boolean
+  drillDimmed?: boolean
+  signal?: string
+  signalDelayMs?: number
+  drillStartedAt?: number
+  pulse?: boolean
+  restoredAt?: number
   livePositionsRef: MutableRefObject<Map<string, THREE.Vector3>>
   customGlbUrl?: string
   base64Glb?: string
@@ -35,7 +44,8 @@ function createAssetLabelTexture(
   asset: AssetEntity,
   accent: string,
   theme: 'light' | 'dark',
-  fontRevision = 0
+  fontRevision = 0,
+  executiveMode = false
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas')
   canvas.width = 512
@@ -45,12 +55,13 @@ function createAssetLabelTexture(
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const propMap = new Map(asset.properties.map((item) => [item.key, item.value]))
-    const fields = asset.visibleKeys.slice(0, 2).map((key) => ({
+    const fields = (executiveMode ? [] : asset.visibleKeys.slice(0, 2)).map((key) => ({
       key,
       value: propMap.get(key) ?? ''
     }))
 
-    const cardHeight = fields.length > 0 ? 156 : 96
+    const promise = executiveMode ? asset.resiliencePromise : undefined
+    const cardHeight = fields.length > 0 || promise ? 156 : 96
     const topY = Math.round((canvas.height - cardHeight) / 2)
     const bg = theme === 'dark' ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)'
     const border = theme === 'dark' ? 'rgba(71, 85, 105, 0.85)' : 'rgba(203, 213, 225, 0.95)'
@@ -72,14 +83,24 @@ function createAssetLabelTexture(
 
     const { display, mono } = getActiveCanvasFonts(fontRevision)
     ctx.fillStyle = ink
-    ctx.font = `600 34px ${display}`
+    ctx.font = `600 ${executiveMode ? 42 : 34}px ${display}`
     ctx.textBaseline = 'middle'
     const maxTitleW = canvas.width - 68
-    let title = asset.name || '未命名资源'
+    let title = (executiveMode && asset.businessRole) || asset.name || '未命名资源'
     while (ctx.measureText(title).width > maxTitleW && title.length > 2) {
       title = `${title.slice(0, -2)}…`
     }
     ctx.fillText(title, 40, topY + 46)
+
+    if (promise) {
+      ctx.font = `500 28px ${display}`
+      ctx.fillStyle = muted
+      let line = promise
+      while (ctx.measureText(line).width > maxTitleW && line.length > 4) {
+        line = `${line.slice(0, -2)}…`
+      }
+      ctx.fillText(line, 40, topY + 110)
+    }
 
     if (fields.length > 0) {
       ctx.font = `500 24px ${mono}`
@@ -344,6 +365,18 @@ function ProceduralPresetMesh({
   }
 }
 
+function setModelOpacity(materials: THREE.Material[], opacity: number, ghost: boolean): void {
+  for (const mat of materials) {
+    const transparent = opacity < 1 || Boolean(mat.userData.baseTransparent)
+    if (mat.transparent !== transparent) {
+      mat.transparent = transparent
+      mat.needsUpdate = true
+    }
+    mat.opacity = (mat.userData.baseOpacity as number) * opacity
+    mat.depthWrite = !ghost && Boolean(mat.userData.baseDepthWrite)
+  }
+}
+
 function ModelAssetSlotComponent({
   nodeLayout,
   asset,
@@ -352,6 +385,14 @@ function ModelAssetSlotComponent({
   traceState,
   theme,
   fontRevision = 0,
+  executiveMode = false,
+  ghost = false,
+  drillDimmed = false,
+  signal,
+  signalDelayMs = 0,
+  drillStartedAt = 0,
+  pulse = false,
+  restoredAt = 0,
   livePositionsRef,
   customGlbUrl,
   base64Glb,
@@ -359,6 +400,12 @@ function ModelAssetSlotComponent({
   onDrillDown
 }: ModelAssetSlotProps): React.JSX.Element {
   const groupRef = useRef<THREE.Group>(null)
+  const modelRef = useRef<THREE.Group>(null)
+  const spriteRef = useRef<THREE.Sprite>(null)
+  const outlineRef = useRef<THREE.MeshBasicMaterial>(null)
+  const ringRef = useRef<THREE.MeshBasicMaterial>(null)
+  const opacityRef = useRef(1)
+  const materialRefs = useRef<THREE.Material[]>([])
   const initialY = renderMode === '3d-sandbox' ? nodeLayout.sandboxY : nodeLayout.layeredY
   const currentYRef = useRef(initialY)
   const [glbScene, setGlbScene] = useState<THREE.Object3D | null>(null)
@@ -418,8 +465,8 @@ function ModelAssetSlotComponent({
   }, [base64Glb, customGlbUrl])
 
   const labelTexture = useMemo(
-    () => createAssetLabelTexture(asset, accent, theme, fontRevision),
-    [asset, accent, fontRevision, theme]
+    () => createAssetLabelTexture(asset, accent, theme, fontRevision, executiveMode),
+    [asset, accent, fontRevision, theme, executiveMode]
   )
 
   useEffect(() => {
@@ -428,30 +475,67 @@ function ModelAssetSlotComponent({
     }
   }, [labelTexture])
 
+  const activeGlbScene = base64Glb || customGlbUrl ? glbScene : null
   const isDimmed = traceState === 'dimmed'
   const isHighlighted = selected || traceState === 'highlighted'
 
   useEffect(() => {
-    const group = groupRef.current
-    if (!group) return
-    const targetOpacity = isDimmed ? 0.16 : 1
-    group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material) {
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
-        for (const mat of mats) {
-          if ('opacity' in mat) {
-            if (!mat.userData.baseOpacity) {
-              mat.userData.baseOpacity = mat.opacity
-            }
-            mat.transparent = targetOpacity < 1 || mat.userData.baseOpacity < 1
-            mat.opacity = (mat.userData.baseOpacity as number) * targetOpacity
-          }
-        }
+    const materials = new Set<THREE.Material>()
+    modelRef.current?.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return
+      const meshes = Array.isArray(obj.material) ? obj.material : [obj.material]
+      for (const mat of meshes) {
+        mat.userData.baseOpacity ??= mat.opacity
+        mat.userData.baseTransparent ??= mat.transparent
+        mat.userData.baseDepthWrite ??= mat.depthWrite
+        materials.add(mat)
       }
     })
-  }, [isDimmed])
+    materialRefs.current = [...materials]
+    opacityRef.current = -1
+  }, [activeGlbScene, asset.model3dPreset, nodeLayout.isContainer])
 
   useFrame((_state, delta) => {
+    const now = performance.now()
+    const signalPending =
+      signalDelayMs > 0 && now < drillStartedAt + DRILL_MITIGATION_MS + signalDelayMs
+    const activeSignal = signal && !signalPending
+    const restoring = restoredAt > 0 ? Math.max(0, 1 - (now - restoredAt) / 950) : 0
+    const targetOpacity = ghost
+      ? 0.12
+      : activeSignal
+        ? 1
+        : drillDimmed || signalPending
+          ? 0.24
+          : isDimmed
+            ? 0.16
+            : 1
+    const previous = opacityRef.current
+    const difference = Math.abs(targetOpacity - previous)
+    if (difference > 0) {
+      const opacity =
+        previous < 0 || difference < 0.005
+          ? targetOpacity
+          : THREE.MathUtils.damp(previous, targetOpacity, 9, delta)
+      opacityRef.current = opacity
+      setModelOpacity(materialRefs.current, opacity, ghost)
+      if (spriteRef.current) spriteRef.current.material.opacity = Math.max(0.18, opacity)
+    }
+
+    const highlightOpacity = ghost
+      ? 0.25
+      : activeSignal
+        ? pulse
+          ? 0.65 + 0.3 * Math.sin(now / 85)
+          : 0.85
+        : restoring > 0
+          ? restoring * 0.85
+          : isHighlighted
+            ? 0.85
+            : 0
+    if (ringRef.current) ringRef.current.opacity = highlightOpacity
+    if (outlineRef.current) outlineRef.current.opacity = highlightOpacity * (0.45 / 0.85)
+
     const targetY = renderMode === '3d-sandbox' ? nodeLayout.sandboxY : nodeLayout.layeredY
     currentYRef.current = THREE.MathUtils.damp(currentYRef.current, targetY, 8, delta)
 
@@ -487,7 +571,7 @@ function ModelAssetSlotComponent({
   const ringScaleX = nodeLayout.isContainer ? nodeLayout.footprint.width / 2 + 0.18 : 1.05
   const ringScaleZ = nodeLayout.isContainer ? nodeLayout.footprint.depth / 2 + 0.18 : 0.85
 
-  const activeGlbScene = base64Glb || customGlbUrl ? glbScene : null
+  const showOutline = isHighlighted || ghost || signal || restoredAt > 0
 
   return (
     <group
@@ -503,51 +587,63 @@ function ModelAssetSlotComponent({
         document.body.style.cursor = 'auto'
       }}
     >
-      {activeGlbScene ? (
-        <primitive object={activeGlbScene} />
-      ) : (
-        <ProceduralPresetMesh
-          preset={asset.model3dPreset}
-          accent={accent}
-          footprint={nodeLayout.footprint}
-          isContainer={nodeLayout.isContainer}
-          bodyColor={bodyColor}
-          trimColor={trimColor}
-        />
-      )}
-
-      {isHighlighted && (
+      <group ref={modelRef}>
+        {activeGlbScene ? (
+          <primitive object={activeGlbScene} />
+        ) : (
+          <ProceduralPresetMesh
+            preset={asset.model3dPreset}
+            accent={accent}
+            footprint={nodeLayout.footprint}
+            isContainer={nodeLayout.isContainer}
+            bodyColor={bodyColor}
+            trimColor={trimColor}
+          />
+        )}
+      </group>
+      {showOutline && (
         <mesh
           position={[0, 0.03, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           scale={[ringScaleX, ringScaleZ, 1]}
         >
           <ringGeometry args={[0.92, 1.04, 32]} />
-          <meshBasicMaterial color="#2563eb" transparent opacity={0.85} side={THREE.DoubleSide} />
+          <meshBasicMaterial
+            ref={ringRef}
+            color={signal ?? '#2563eb'}
+            transparent
+            opacity={0.85}
+            side={THREE.DoubleSide}
+          />
         </mesh>
       )}
 
-      {isHighlighted && (
+      {showOutline && (
         <mesh position={[0, 0.04, 0]}>
           <boxGeometry args={[ringScaleX * 2, 0.03, ringScaleZ * 2]} />
-          <meshBasicMaterial color="#2563eb" wireframe transparent opacity={0.45} />
+          <meshBasicMaterial
+            ref={outlineRef}
+            color={signal ?? '#2563eb'}
+            wireframe
+            transparent
+            opacity={0.45}
+          />
         </mesh>
       )}
 
-      {asset.childCanvasId && (
+      {asset.childCanvasId && !ghost && (
         <mesh position={[0, labelY + 0.45, 0]} rotation={[0, Math.PI / 4, 0]}>
           <octahedronGeometry args={[0.14, 0]} />
           <meshStandardMaterial color="#2563eb" roughness={0.25} />
         </mesh>
       )}
 
-      <sprite position={[0, labelY, 0]} scale={[2.75, 0.94, 1]}>
-        <spriteMaterial
-          map={labelTexture}
-          transparent
-          opacity={isDimmed ? 0.18 : 1}
-          depthWrite={false}
-        />
+      <sprite
+        ref={spriteRef}
+        position={[0, labelY, 0]}
+        scale={executiveMode ? [3.2, 1.1, 1] : [2.75, 0.94, 1]}
+      >
+        <spriteMaterial map={labelTexture} transparent depthWrite={false} />
       </sprite>
     </group>
   )

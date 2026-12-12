@@ -1,7 +1,11 @@
 import type { BrowserWindow } from 'electron'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
-import type { AIArchGenerateRequest, AIStreamChunkEvent } from '../../shared/ipc-channels'
+import type {
+  AIArchGenerateRequest,
+  AIArchGenerateResult,
+  AIStreamChunkEvent
+} from '../../shared/ipc-channels'
 import type {
   ArchLayer,
   AssetEntity,
@@ -16,6 +20,14 @@ import {
   isLocalEndpoint,
   resolveChatCompletionsUrl
 } from './aiConfigStore'
+
+import {
+  assetPresentationFields,
+  relationPresentationFields,
+  resilienceFields,
+  RESILIENCE_PROMPT,
+  resolveAIResilience
+} from './aiResilience'
 
 const activeControllers = new Map<string, AbortController>()
 
@@ -36,6 +48,7 @@ const LayerSchema = z.enum(['physical', 'network', 'middleware', 'application', 
 const RelationCatSchema = z.enum(['network', 'rpc_api', 'data_flow', 'deployment', 'dependency'])
 
 const RawAssetSchema = z.object({
+  ...assetPresentationFields,
   key: z.string().trim().min(1).max(40),
   name: z.string().trim().min(1).max(60),
   layer: LayerSchema.optional().default('application'),
@@ -48,6 +61,8 @@ const RawAssetSchema = z.object({
 })
 
 const RawRelationSchema = z.object({
+  ...relationPresentationFields,
+  key: z.string().trim().optional(),
   from: z.string().trim().min(1),
   to: z.string().trim().min(1),
   category: RelationCatSchema.optional().default('rpc_api'),
@@ -61,6 +76,7 @@ const RawZoneSchema = z.object({
 })
 
 const RawArchSchema = z.object({
+  ...resilienceFields,
   assets: z.array(RawAssetSchema).min(1).max(36),
   relations: z.array(RawRelationSchema).max(60).optional().default([]),
   zones: z.array(RawZoneSchema).max(6).optional().default([])
@@ -103,6 +119,8 @@ function buildArchGenSystemPrompt(): string {
     '3. 每个 asset 需要唯一的短 key（如 gw, api, redis, mysql），relations 的 from/to 必须引用真实存在的 key。',
     '4. properties 最多 3 条关键参数（如 端口、规格、高可用模式），避免编造真实敏感密码。',
     '5. 只输出一个合法 JSON 对象，不要包含任何多余文字。',
+    '6. 仅当需求包含业务稳定性汇报或容灾演练时，追加如下字段。给每条连线唯一 key，引用节点/连线时使用生成的 asset.key / relation.key。',
+    RESILIENCE_PROMPT,
     '',
     '【JSON 结构】',
     '{',
@@ -116,11 +134,7 @@ function buildArchGenSystemPrompt(): string {
 export async function generateArchitectureTopology(
   window: BrowserWindow,
   req: AIArchGenerateRequest
-): Promise<{
-  assets: AssetEntity[]
-  relations: RelationEntity[]
-  annotations: CanvasAnnotation[]
-}> {
+): Promise<AIArchGenerateResult> {
   const config = await getInternalAIConfig()
   if (!config.enabled) {
     throw new Error('AI 功能当前已关闭，请先在右上角「设置 → AI 模型与脱敏配置」中启用')
@@ -237,6 +251,9 @@ export async function generateArchitectureTopology(
         name: raw.name,
         layer: raw.layer,
         summary: raw.summary,
+        businessRole: raw.businessRole,
+        resiliencePromise: raw.resiliencePromise,
+        tier: raw.tier,
         properties: raw.properties,
         visibleKeys: raw.properties.slice(0, 3).map((p) => p.key),
         model3dPreset: LAYER_DEFAULT_MODEL[raw.layer],
@@ -248,18 +265,23 @@ export async function generateArchitectureTopology(
     }
 
     const relations: RelationEntity[] = []
+    const relationIds = new Map<string, string>()
     for (const rawRel of validated.data.relations) {
       const src = keyToAsset.get(rawRel.from)
       const dst = keyToAsset.get(rawRel.to)
       if (!src || !dst || src.id === dst.id) continue
       const category: RelationCategory = rawRel.category
+      const id = nanoid()
+      if (rawRel.key && !relationIds.has(rawRel.key)) relationIds.set(rawRel.key, id)
       relations.push({
-        id: nanoid(),
+        id,
         sourceAssetId: src.id,
         targetAssetId: dst.id,
         category,
         direction: rawRel.direction,
         shortLabel: rawRel.shortLabel,
+        flowKind: rawRel.flowKind,
+        tier: rawRel.tier,
         properties: [],
         lineStyle: category === 'data_flow' || category === 'dependency' ? 'dashed' : 'solid'
       })
@@ -274,7 +296,9 @@ export async function generateArchitectureTopology(
       color: zItem.color || '#2563eb'
     }))
 
-    return { assets, relations, annotations }
+    const assetIds = new Map([...keyToAsset].map(([key, asset]) => [key, asset.id]))
+    const { executiveOverview, drills } = resolveAIResilience(validated.data, assetIds, relationIds)
+    return { assets, relations, annotations, executiveOverview, drills }
   } catch (err) {
     if (controller.signal.aborted) {
       throw new Error('已取消或超时，请稍后重试', { cause: err })

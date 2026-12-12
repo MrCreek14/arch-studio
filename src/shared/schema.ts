@@ -85,6 +85,10 @@ export interface TemplateProvenance {
   linkedAt: string;
 }
 
+export type ArchitectureTier = 'core' | 'ha_addon';
+export type ArchitectureVariant = 'ha' | 'basic';
+export type FlowKind = 'read' | 'write' | 'async' | 'replication' | 'failover' | 'security';
+
 /** 方案内的独立资产实体（松耦合快照，全局唯一 ID） */
 export interface AssetEntity {
   id: string;
@@ -108,7 +112,10 @@ export interface AssetEntity {
   /** 环境或自定义标签着色（如生产/灾备/核心） */
   tagLabel?: string;
   tagColor?: string;
-  /** 面向非技术人员的通俗业务价值说明 */
+  businessRole?: string;
+  resiliencePromise?: string;
+  tier?: ArchitectureTier;
+  /** 通俗的业务价值说明 */
   businessSummary?: string;
   createdAt: string;
   updatedAt: string;
@@ -136,7 +143,9 @@ export interface RelationEntity {
   /** 2D 连线路由模式与拐点微调偏移 */
   routeType?: 'smoothstep' | 'orthogonal' | 'straight' | 'bezier-curve' | 'bezier';
   controlOffset?: { x: number; y: number };
-  /** 面向非技术人员的业务说明 */
+  flowKind?: FlowKind;
+  tier?: ArchitectureTier;
+  /** 业务说明 */
   businessSummary?: string;
 }
 
@@ -229,6 +238,9 @@ export interface DirectorStep {
   narration: string;                    // 演讲提词 / 底部字幕
   slideKind?: 'scene' | 'cover' | 'section';
   slideSubtitle?: string;
+  drillId?: string;
+  architectureVariant?: ArchitectureVariant;
+  autoCompareResult?: boolean;
   viewport2d?: { x: number; y: number; zoom: number };
 }
 
@@ -254,7 +266,33 @@ export interface PresentationScript {
 // 自包含工程包 (.archx 内 project.json 顶层结构)
 // ============================================================================
 
+export interface ExecutiveOverview {
+  headline?: string;
+  slaMetrics: Array<{ id: string; label: string; value: string; linkedAssetIds?: string[] }>;
+}
+
+export interface DrillOutcome {
+  rtoLabel: string;
+  businessImpact: string;
+  dataLoss: string;
+  summary: string;
+}
+
+export interface ResilienceDrill {
+  id: string;
+  name: string;
+  kind: 'node_outage' | 'traffic_spike' | 'attack_mitigation';
+  targetAssetIds: string[];
+  failoverAssetIds?: string[];
+  brokenRelationIds?: string[];
+  rerouteRelationIds?: string[];
+  haOutcome: DrillOutcome;
+  basicOutcome: DrillOutcome;
+}
+
 export interface ArchProjectFile {
+  executiveOverview?: ExecutiveOverview;
+  drills?: ResilienceDrill[];
   schemaVersion: string;
   projectId: string;
   name: string;

@@ -1,6 +1,9 @@
 import type { ArchProjectFile, DirectorStep } from '../../../../shared/schema'
 import { StratumLogo } from '../brand/StratumLogo'
 
+const overlayClass =
+  'pointer-events-none absolute inset-0 z-15 flex items-center justify-center px-6'
+
 interface SlideOverlayCardProps {
   project: ArchProjectFile
   step: DirectorStep | null
@@ -24,8 +27,8 @@ export function SlideOverlayCard({
 
   if (step.slideKind === 'cover') {
     return (
-      <div className="pointer-events-none absolute inset-0 z-15 flex items-center justify-center bg-slate-950/28 px-6 backdrop-blur-[3px]">
-        <div className="w-full max-w-2xl rounded-2xl border border-line/80 bg-panel/92 p-8 text-center shadow-2xl backdrop-blur-md">
+      <div className={`${overlayClass} bg-slate-950/28 backdrop-blur-[3px]`}>
+        <div className="w-full max-w-2xl rounded-2xl border border-line/80 bg-panel/92 p-5 text-center shadow-2xl backdrop-blur-md sm:p-8">
           <div className="mx-auto mb-4 inline-flex items-center gap-2.5 rounded-full border border-line bg-workspace/90 px-3.5 py-1.5 text-xs font-medium text-muted">
             <StratumLogo size={18} />
             <span>层构 Stratum · 系统架构演播</span>
@@ -55,9 +58,9 @@ export function SlideOverlayCard({
   }
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-15 flex items-center justify-center bg-slate-950/22 px-6 backdrop-blur-[2px]">
-      <div className="w-full max-w-xl rounded-2xl border border-line/80 bg-panel/92 p-7 shadow-2xl backdrop-blur-md">
-        <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-accent">
+    <div className={`${overlayClass} bg-slate-950/22 backdrop-blur-[2px]`}>
+      <div className="w-full max-w-xl rounded-2xl border border-line/80 bg-panel/92 p-5 text-center shadow-2xl backdrop-blur-md sm:p-7">
+        <div className="flex items-center justify-center gap-2 text-xs font-semibold tracking-wider text-accent">
           <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono">
             {String(stepIndex + 1).padStart(2, '0')} / {String(totalSteps).padStart(2, '0')}
           </span>

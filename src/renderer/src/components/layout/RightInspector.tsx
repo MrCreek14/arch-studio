@@ -432,6 +432,40 @@ export function RightInspector(): React.JSX.Element | null {
               </div>
             )}
           </section>
+          <details className="space-y-2 border-t border-line pt-3">
+            <summary className="cursor-pointer font-medium text-muted">演示配置</summary>
+            <Select
+              ariaLabel="架构层级"
+              className="w-full"
+              value={relation.tier ?? 'core'}
+              options={[
+                { value: 'core', label: '核心链路' },
+                { value: 'ha_addon', label: '高可用增补链路' }
+              ]}
+              onChange={(value) =>
+                updateRelation(relation.id, { tier: value as typeof relation.tier })
+              }
+            />
+            <Select
+              ariaLabel="光流类型"
+              className="w-full"
+              value={relation.flowKind ?? ''}
+              options={[
+                { value: '', label: '默认光流' },
+                { value: 'read', label: '读取' },
+                { value: 'write', label: '写入' },
+                { value: 'async', label: '异步' },
+                { value: 'replication', label: '复制' },
+                { value: 'failover', label: '故障切换' },
+                { value: 'security', label: '安全防护' }
+              ]}
+              onChange={(value) =>
+                updateRelation(relation.id, {
+                  flowKind: (value || undefined) as typeof relation.flowKind
+                })
+              }
+            />
+          </details>
         </div>
 
         <footer className="grid shrink-0 grid-cols-2 gap-2 border-t border-line bg-workspace/50 p-3.5 text-xs">
@@ -1022,6 +1056,39 @@ export function RightInspector(): React.JSX.Element | null {
             )}
           </div>
         </section>
+        <details className="space-y-2 border-t border-line pt-3">
+          <summary className="cursor-pointer font-medium text-muted">演示配置</summary>
+          <label className="flex flex-col gap-1 text-muted">
+            业务名称
+            <input
+              className="h-8 rounded-md border border-line bg-panel px-2 text-ink"
+              value={asset.businessRole ?? ''}
+              onChange={(event) =>
+                updateAsset(asset.id, { businessRole: event.target.value || undefined })
+              }
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-muted">
+            兜底承诺
+            <input
+              className="h-8 rounded-md border border-line bg-panel px-2 text-ink"
+              value={asset.resiliencePromise ?? ''}
+              onChange={(event) =>
+                updateAsset(asset.id, { resiliencePromise: event.target.value || undefined })
+              }
+            />
+          </label>
+          <Select
+            ariaLabel="架构层级"
+            className="w-full"
+            value={asset.tier ?? 'core'}
+            options={[
+              { value: 'core', label: '核心节点' },
+              { value: 'ha_addon', label: '高可用增补节点' }
+            ]}
+            onChange={(value) => updateAsset(asset.id, { tier: value as typeof asset.tier })}
+          />
+        </details>
       </div>
 
       <footer className="shrink-0 space-y-2 border-t border-line bg-workspace/50 p-3.5 text-xs">

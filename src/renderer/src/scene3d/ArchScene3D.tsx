@@ -4,11 +4,14 @@ import { forwardRef, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import type {
   ArchLayer,
+  ArchitectureVariant,
+  ResilienceDrill,
   ArchProjectFile,
   Camera3DState,
   PresentationRenderMode,
   RelationCategory
 } from '../../../shared/schema'
+import { describeDrill, isHaRelation, type DrillPhase } from '../../../shared/resilience'
 import type { AssetTraceResult } from '../utils/traceGraph'
 import { CameraRig, type CameraRigHandle } from './CameraRig'
 import { FlowingEdge3D } from './FlowingEdge3D'
@@ -29,6 +32,11 @@ export interface ArchScene3DProps {
   customGlbByAssetId?: Record<string, { url?: string; base64?: string }>
   visibleLayers?: ArchLayer[] | null
   visibleRelationCategories?: RelationCategory[] | null
+  executiveMode?: boolean
+  architectureVariant?: ArchitectureVariant
+  restoredAt?: number
+  drillRun?: { drill: ResilienceDrill; phase: DrillPhase; startedAt: number } | null
+  metricAssetIds?: string[]
   autoRotate?: boolean
   autoRotateSpeed?: number
   onSelectAsset?: (assetId: string, viewNodeId: string) => void
@@ -52,6 +60,11 @@ export const ArchScene3D = forwardRef<CameraRigHandle, ArchScene3DProps>(functio
     customGlbByAssetId,
     visibleLayers = null,
     visibleRelationCategories = null,
+    executiveMode = false,
+    architectureVariant = 'ha',
+    restoredAt = 0,
+    drillRun,
+    metricAssetIds,
     autoRotate = false,
     autoRotateSpeed = 0.75,
     onSelectAsset,
@@ -88,6 +101,13 @@ export const ArchScene3D = forwardRef<CameraRigHandle, ArchScene3DProps>(functio
 
   const effectiveMode: PresentationRenderMode =
     renderMode === '3d-sandbox' ? '3d-sandbox' : '3d-layered'
+  const drill = useMemo(
+    () =>
+      drillRun &&
+      describeDrill(project, canvasId, drillRun.drill, architectureVariant, drillRun.phase),
+    [project, canvasId, drillRun, architectureVariant]
+  )
+  const basic = architectureVariant === 'basic'
   const bgColor = theme === 'dark' ? '#0f172a' : '#f1f5f9'
 
   return (
@@ -170,6 +190,11 @@ export const ArchScene3D = forwardRef<CameraRigHandle, ArchScene3DProps>(functio
             : traceHighlight.highlightedAssetIds.has(asset.id)
               ? 'highlighted'
               : 'dimmed'
+          const ghost = basic && asset.tier === 'ha_addon'
+          const warning = drill?.warningAssets.has(asset.id)
+          const backup = drill?.backupAssets.has(asset.id)
+          const metric = metricAssetIds?.includes(asset.id)
+          const signal = warning ? '#e11d48' : backup ? '#0d9488' : metric ? '#2563eb' : undefined
           const glbOverride = customGlbByAssetId?.[asset.id]
 
           return (
@@ -183,6 +208,14 @@ export const ArchScene3D = forwardRef<CameraRigHandle, ArchScene3DProps>(functio
               theme={theme}
               fontRevision={fontRevision}
               livePositionsRef={livePositionsRef}
+              executiveMode={executiveMode}
+              ghost={ghost}
+              drillDimmed={Boolean(drill && !signal)}
+              signal={signal}
+              signalDelayMs={(drill?.assetDepths.get(asset.id) ?? 0) * 170}
+              drillStartedAt={drillRun?.startedAt}
+              pulse={drillRun?.phase !== 'result' && Boolean(warning || backup)}
+              restoredAt={asset.tier === 'ha_addon' ? restoredAt : undefined}
               customGlbUrl={glbOverride?.url}
               base64Glb={glbOverride?.base64 ?? asset.customGlbBase64}
               onSelect={onSelectAsset}
@@ -226,6 +259,19 @@ export const ArchScene3D = forwardRef<CameraRigHandle, ArchScene3DProps>(functio
               traceState={traceState}
               theme={theme}
               fontRevision={fontRevision}
+              ghost={basic && isHaRelation(project, relation)}
+              broken={drill?.brokenRelations.has(relation.id)}
+              drillFlow={
+                drill?.rerouteRelations.has(relation.id)
+                  ? 'reroute'
+                  : drill?.warningRelations.has(relation.id)
+                    ? 'warning'
+                    : undefined
+              }
+              drillDimmed={Boolean(drill)}
+              signalDelayMs={(drill?.relationDepths.get(relation.id) ?? 0) * 170}
+              drillStartedAt={drillRun?.startedAt}
+              restoredAt={isHaRelation(project, relation) ? restoredAt : undefined}
               onSelect={onSelectRelation}
             />
           )

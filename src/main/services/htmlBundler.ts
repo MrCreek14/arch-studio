@@ -71,6 +71,15 @@ function filterProjectForExport(
       keepRelationIds.add(view.focusedRelationId)
     }
   }
+  for (const metric of project.executiveOverview?.slaMetrics ?? []) {
+    for (const id of metric.linkedAssetIds ?? []) keepAssetIds.add(id)
+  }
+  for (const drill of project.drills ?? []) {
+    for (const id of [...drill.targetAssetIds, ...(drill.failoverAssetIds ?? [])])
+      keepAssetIds.add(id)
+    for (const id of [...(drill.brokenRelationIds ?? []), ...(drill.rerouteRelationIds ?? [])])
+      keepRelationIds.add(id)
+  }
   const nextRelations = Object.fromEntries(
     Object.entries(project.relations).filter(([id]) => keepRelationIds.has(id))
   )

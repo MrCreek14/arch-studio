@@ -7,7 +7,7 @@ import { computeOverviewCamera, type SceneBounds3D } from './layout3d'
 
 export interface CameraRigHandle {
   getCurrentCameraState: () => Camera3DState
-  flyTo: (target: Camera3DState, durationMs?: number) => void
+  flyTo: (target: Camera3DState, durationMs?: number, onComplete?: () => void) => void
   resetView: () => void
 }
 
@@ -27,6 +27,7 @@ interface FlightState {
   endTarget: THREE.Vector3
   elapsed: number
   duration: number
+  onComplete?: () => void
 }
 
 export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function CameraRig(
@@ -51,7 +52,7 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
     }
   }, [bounds, camera, initialCamera, renderMode])
 
-  const startFlight = (target: Camera3DState, durationMs = 680): void => {
+  const startFlight = (target: Camera3DState, durationMs = 680, onComplete?: () => void): void => {
     const ctrlTarget = controlsRef.current?.target ?? new THREE.Vector3(0, 0, 0)
     flightRef.current = {
       startPos: camera.position.clone(),
@@ -59,7 +60,8 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
       endPos: new THREE.Vector3(...target.position),
       endTarget: new THREE.Vector3(...target.target),
       elapsed: 0,
-      duration: Math.max(0.12, durationMs / 1000)
+      duration: Math.max(0.12, durationMs / 1000),
+      onComplete
     }
   }
 
@@ -79,8 +81,8 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
         ]
       }
     },
-    flyTo: (target, durationMs = 680) => {
-      startFlight(target, durationMs)
+    flyTo: (target, durationMs = 680, onComplete) => {
+      startFlight(target, durationMs, onComplete)
     },
     resetView: () => {
       startFlight(computeOverviewCamera(bounds, renderMode), 650)
@@ -105,6 +107,7 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
 
     if (rawT >= 1) {
       flightRef.current = null
+      flight.onComplete?.()
     }
   })
 

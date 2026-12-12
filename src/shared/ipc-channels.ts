@@ -2,6 +2,7 @@ import type {
   AIProviderConfig,
   ArchLayer,
   ArchProjectFile,
+  DirectorStep,
   AssetEntity,
   CanvasAnnotation,
   EdgeTemplate,
@@ -75,7 +76,10 @@ export interface AIArchGenerateRequest {
   modelOverride?: string
 }
 
-export interface AIArchGenerateResult {
+export interface AIArchGenerateResult extends Pick<
+  ArchProjectFile,
+  'executiveOverview' | 'drills'
+> {
   assets: AssetEntity[]
   relations: RelationEntity[]
   annotations: CanvasAnnotation[]
@@ -106,7 +110,10 @@ export interface AITestConnectionResult {
 export type AICameraIntent =
   'overview' | 'focus_asset' | 'trace_bounds' | 'layer_focus' | 'sandbox_hero'
 
-export interface RawDirectorStep {
+export interface RawDirectorStep extends Pick<
+  DirectorStep,
+  'drillId' | 'architectureVariant' | 'autoCompareResult'
+> {
   title: string
   canvasId: string
   renderMode: PresentationRenderMode
@@ -120,7 +127,9 @@ export interface RawDirectorStep {
   narration: string
 }
 
-export interface RawDirectorScript {
+export interface RawDirectorScript extends Pick<ArchProjectFile, 'executiveOverview' | 'drills'> {
+  assetUpdates?: Array<Pick<AssetEntity, 'id' | 'businessRole' | 'resiliencePromise' | 'tier'>>
+  relationUpdates?: Array<Pick<RelationEntity, 'id' | 'flowKind' | 'tier'>>
   name: string
   promptSummary: string
   steps: RawDirectorStep[]
@@ -241,6 +250,7 @@ export interface IpcProtocol {
   'shell:open-path': Request<[filePath: string], string>
   'window:minimize': Request<[], void>
   'window:toggleMaximize': Request<[], boolean>
+  'window:setFullScreen': Request<[enabled: boolean], void>
   'window:close': Request<[], void>
   'window:confirmClose': Request<[], void>
   'window:getState': Request<[], WindowStateInfo>
@@ -305,6 +315,7 @@ export interface ArchAPI {
   window: {
     minimize: Method<'window:minimize'>
     toggleMaximize: Method<'window:toggleMaximize'>
+    setFullScreen: Method<'window:setFullScreen'>
     close: Method<'window:close'>
     confirmClose: Method<'window:confirmClose'>
     getState: Method<'window:getState'>
